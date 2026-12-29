@@ -190,6 +190,39 @@ class InterfaceTests(unittest.TestCase):
         self.ui.select_deck_reset_confirmation()
         self.assertEqual(len(bm.load_flashcard_session(self.deck, [])[0]), 1)
 
+    def test_running_reader_only_accepts_center_pause(self):
+        self.ui.start_book(self.book)
+        self.ui.reader.running = True
+        speed = self.ui.reader.wpm
+        position = self.ui.reader.position
+        theme = self.ui.theme_index
+        for button in ('left', 'right'):
+            self.ui.tap(button)
+            self.ui.hold(button)
+            self.ui.press(button)
+            self.assertFalse(self.ui.held[button])
+        self.ui.hold('center')
+        self.assertEqual(self.ui.reader.wpm, speed)
+        self.assertEqual(self.ui.reader.position, position)
+        self.assertEqual(self.ui.theme_index, theme)
+        self.assertTrue(self.ui.reader.running)
+        self.assertEqual(self.ui.screen, 'read')
+        self.assertFalse(self.ui.hold_jobs)
+        # A side button pressed while running stays ignored after pausing.
+        self.ui.tap('center')
+        self.assertFalse(self.ui.reader.running)
+        self.ui.release('left')
+        self.ui.release('right')
+        self.assertEqual(self.ui.reader.wpm, speed)
+        self.ui.tap('right')
+        self.assertEqual(self.ui.reader.wpm, speed + 25)
+        self.ui.tap('left')
+        self.assertEqual(self.ui.reader.wpm, speed)
+        self.ui.hold('right')
+        self.assertEqual(self.ui.reader.position, position + 10)
+        self.ui.hold('left')
+        self.assertEqual(self.ui.reader.position, position)
+
     def test_reading_theme_does_not_recolor_interface(self):
         self.ui.start_book(self.book)
         # Double-center still changes the reader from Classic to Night.

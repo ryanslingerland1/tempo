@@ -58,10 +58,13 @@ and Right/D. Tap and hold actions are listed below.
 
 | Button | Action |
 | --- | --- |
-| Left tap | Lower WPM |
+| Left tap | No action |
 | Center tap | Pause |
-| Right tap | Raise WPM |
-| Left/Right hold | No action |
+| Right tap | No action |
+| Any hold | No action |
+
+Pause with Center before changing speed, seeking, changing theme or returning
+to the menu. Side-button gestures that start while running are ignored.
 
 ### Reader — paused
 

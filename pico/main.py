@@ -244,6 +244,10 @@ class TempoApp:
         self.release(button)
 
     def press(self, button):
+        # Ignore gestures that begin on a side button while words are running.
+        # They must not become speed/seek actions if Center pauses mid-gesture.
+        if self.screen == "read" and self.reader.running and button != "center":
+            return
         if self.held[button]:
             return
 
@@ -334,11 +338,7 @@ class TempoApp:
             self.render_menu()
         elif self.screen == "read":
             if self.reader.running:
-                if button == "left":
-                    self.reader.decrease_speed()
-                elif button == "right":
-                    self.reader.increase_speed()
-                else:
+                if button == "center":
                     self.pause_reading()
             else:
                 if button == "left":
