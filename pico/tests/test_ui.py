@@ -190,6 +190,35 @@ class InterfaceTests(unittest.TestCase):
         self.ui.select_deck_reset_confirmation()
         self.assertEqual(len(bm.load_flashcard_session(self.deck, [])[0]), 1)
 
+    def test_show_book_title_defaults_off_and_setting_persists(self):
+        self.ui.start_book(self.book)
+        canvas = self.check_page()
+        self.assertFalse(canvas.find_withtag('book-title'))
+        index = next(i + 1 for i, spec in enumerate(app.SETTING_SPECS)
+                     if spec['key'] == 'show_book_title')
+        self.ui.show_settings()
+        self.ui.settings_index = index
+        self.ui.select_setting()
+        self.assertTrue(bm.load_settings()['show_book_title'])
+        for geometry in ('428x142', '856x284'):
+            self.root.geometry(geometry)
+            for theme in (0, 5):
+                self.ui.start_book(self.book)
+                self.ui.theme_index = theme
+                self.ui.render_reading()
+                canvas = self.check_page()
+                title = canvas.find_withtag('book-title')
+                self.assertEqual(len(title), 1)
+                self.assertEqual(canvas.itemcget(title[0], 'text'),
+                                 canvas.ellipsis(self.ui.book_title, 10, 396))
+                self.assertEqual(canvas.itemcget(title[0], 'fill'), canvas.colors['muted'])
+        self.ui.show_settings()
+        self.ui.settings_index = index
+        self.ui.select_setting()
+        self.assertFalse(bm.load_settings()['show_book_title'])
+        self.ui.start_book(self.book)
+        self.assertFalse(self.check_page().find_withtag('book-title'))
+
     def test_running_reader_only_accepts_center_pause(self):
         self.ui.start_book(self.book)
         self.ui.reader.running = True

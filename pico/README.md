@@ -38,7 +38,9 @@ Pages scale with the window from the native 428×142 layout. Home, libraries,
 chapters, settings, stats, deck actions and flashcards use a fixed cream interface
 theme, independent of the reader. **Reading font** changes only the reader text;
 navigation and flashcards keep the common interface font. The reader retains its
-ORP highlighting, context preview and status footer.
+ORP highlighting, context preview and status footer. **Show book title while reading** in
+Settings optionally adds a small title above the reading word; it is off by
+default and is saved with the app settings.
 
 ## Run
 

@@ -103,6 +103,12 @@ SETTING_SPECS = (
         "options": ("words", "percent"),
         "format": lambda value: "Words" if value == "words" else "Percent",
     },
+    {
+        "key": "show_book_title",
+        "label": "Show book title while reading",
+        "options": (False, True),
+        "format": lambda value: "On" if value else "Off",
+    },
 )
 
 
@@ -952,6 +958,9 @@ class TempoApp:
         self.root.update_idletasks()
 
     def draw_reading_surface(self, surface):
+        if self.settings.get('show_book_title', False) and self.book_title:
+            surface.text(214, 14, self.book_title, 10, 'muted', anchor='center',
+                         width=396, tag='book-title')
         word_y = surface.design_height / 2
         theme = self.active_theme()
         family = self.settings.get('font_family', UI_FONT)
