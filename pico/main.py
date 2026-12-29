@@ -435,11 +435,12 @@ class TempoApp:
         if width <= 1 or height <= 1:
             return  # Configure will redraw once the canvas has its real size.
         scale = min(width / 428, height / 142)
-        ox, oy = (width - 428 * scale) / 2, (height - 142 * scale) / 2
+        ox = (width - 428 * scale) / 2
+        # Fill the window with a centered 122px menu group and 10px margins.
+        oy = (height - 122 * scale) / 2 - 10 * scale
         theme = self.active_theme()
         paper, ink = theme["bg"], theme["fg"]
         soft = self.blend_color(ink, paper, 0.07)
-        muted = self.blend_color(ink, paper, 0.65)
         canvas.configure(bg=paper)
 
         def text(x, y, value, size, color=ink, anchor="w", weight="normal", tag=()):
@@ -457,43 +458,41 @@ class TempoApp:
             canvas.create_polygon(*scaled, smooth=True, splinesteps=12,
                                   fill=color, outline="", tags=tag)
 
-        text(16, 20, "tempo", 15, weight="bold")
-        text(412, 20, "HOME", 8, muted, anchor="e")
         active = self.menu_index == 0
         hero_bg, hero_fg = (ink, paper) if active else (soft, ink)
         hero_muted = self.blend_color(hero_fg, hero_bg, 0.76)
-        panel(12, 34, 249, 94, hero_bg, radius=6, tag="home-0")
-        text(25, 49, "CONTINUE READING" if self.resume_book else "YOUR NEXT GOOD READ",
-             8, hero_muted, tag="home-0")
+        panel(8, 10, 258, 122, hero_bg, radius=6, tag="home-0")
+        text(22, 28, "CONTINUE READING" if self.resume_book else "YOUR NEXT GOOD READ",
+             9, hero_muted, tag="home-0")
         title = self.resume_book["title"] if self.resume_book else "Ready when you are."
-        title_font = tkfont.Font(family=UI_FONT, size=-max(1, round(18 * scale)))
-        title_lines = self.wrap_flashcard_text(title, title_font, 222 * scale)
+        title_font = tkfont.Font(family=UI_FONT, size=-max(1, round(20 * scale)))
+        title_lines = self.wrap_flashcard_text(title, title_font, 232 * scale)
         if len(title_lines) > 2:
             last = title_lines[1]
-            while last and title_font.measure(last + "…") > 222 * scale:
+            while last and title_font.measure(last + "…") > 232 * scale:
                 last = last[:-1]
             title_lines = [title_lines[0], last + "…"]
-        text(25, 60, "\n".join(title_lines), 18, hero_fg, anchor="nw", tag="home-0")
+        text(22, 40, "\n".join(title_lines), 20, hero_fg, anchor="nw", tag="home-0")
         if self.resume_book:
             meta = f'{self.resume_book["fraction"]:.0%} complete · {self.resume_book["wpm"]} WPM'
             action = "Continue →"
         else:
             meta, action = "Choose a book from your library", "Browse books →"
-        text(25, 107, meta, 10, hero_muted, tag="home-0")
-        text(244, 120, action, 10, hero_fg, anchor="e", tag="home-0")
+        text(22, 102, meta, 11, hero_muted, tag="home-0")
+        text(251, 121, action, 11, hero_fg, anchor="e", tag="home-0")
         if self.resume_book:
-            panel(25, 119, 110, 2, self.blend_color(hero_fg, hero_bg, 0.22), radius=1, tag="home-0")
+            panel(22, 120, 104, 2, self.blend_color(hero_fg, hero_bg, 0.22), radius=1, tag="home-0")
             fraction = self.resume_book["fraction"]
             if fraction > 0:
-                panel(25, 119, max(2, 110 * fraction), 2, hero_fg, radius=1, tag="home-0")
+                panel(22, 120, max(2, 104 * fraction), 2, hero_fg, radius=1, tag="home-0")
         for index, (label, _path) in enumerate(TOP_LEVEL_MENU_ITEMS, start=1):
-            y = 35 + (index - 1) * 23
+            y = 11 + (index - 1) * 31
             selected = self.menu_index == index
             tag = f"home-{index}"
-            panel(273, y, 143, 22, ink if selected else paper, radius=4, tag=tag)
-            text(285, y + 11, label, 12, paper if selected else ink, tag=tag)
+            panel(276, y, 144, 28, ink if selected else paper, radius=4, tag=tag)
+            text(288, y + 14, label, 15, paper if selected else ink, tag=tag)
             if selected:
-                text(405, y + 11, "›", 13, paper, anchor="e", tag=tag)
+                text(408, y + 14, "›", 16, paper, anchor="e", tag=tag)
         for index in range(len(self.menu_items)):
             canvas.tag_bind(f"home-{index}", "<Button-1>",
                             lambda _event, selected=index: self.activate_home_item(selected))
