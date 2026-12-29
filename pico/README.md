@@ -4,13 +4,25 @@ Tempo is a Mac prototype for a three-button RSVP (Rapid Serial Visual Presentati
 
 Run it with `python3 main.py`.
 
-## Pico screen preview
+## Home screen
 
-The main menu includes **Pico Preview: On/Off**. Enabling it locks the desktop window to a compact 320×240 layout and scales the reader, menus, flashcards, controls, and status text for a small Pico display. The preview resolution is set by `PICO_SCREEN_SIZE` in `main.py`, so it can be changed when the final display is selected.
+The home menu uses a **Resume first** layout at 428×142, and scales when the
+window is resized. The large left panel shows the most recently read book,
+its saved progress and WPM. Select **Continue** to reopen it paused at the saved
+position. If there is no saved book, the panel opens the book library instead.
+Books, Flashcards, Stats and Settings are always visible on the right.
+
+Use Left/A and Right/D to move between the five choices, and Center
+(Space/Enter/S) to select. Home panels also support clicking. Double-tapping
+Center on Continue opens that book's chapter list, like a book in the library.
+
+This is the Mac prototype in `pico/`. Changes here are only ported to
+`pico_hardware/` and uploaded to the device when explicitly requested.
 
 ## Run
 
-The on-screen buttons can be used with the mouse. Keyboard equivalents are:
+Keyboard controls mirror the three physical buttons: Left/A, Center/Space/Enter/S,
+and Right/D. Tap and hold actions are listed below.
 
 ### Menu
 

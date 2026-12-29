@@ -177,7 +177,8 @@ class TempoApp:
             widget.pack_forget()
         if title:
             self.title_label.pack(pady=(20, 4))
-        self.content.pack(expand=True, fill="both", padx=30)
+        home = self.screen == "menu" and self.menu_path is None
+        self.content.pack(expand=True, fill="both", padx=0 if home else 30)
         if status:
             self.status.pack(pady=6)
         # The desktop prototype is keyboard-driven until physical buttons are
@@ -377,9 +378,130 @@ class TempoApp:
         self.stop_reading()
         self.screen = "menu"
         self.menu_path = None
-        self.menu_items = TOP_LEVEL_MENU_ITEMS
+        self.prepare_home_menu()
         self.menu_index = 0
         self.render_menu()
+
+    def prepare_home_menu(self):
+        """Find the latest saved book once per home visit, not every redraw."""
+        self.resume_book = None
+        candidates = []
+        for path in sorted((ROOT / "books").rglob("*.txt")):
+            try:
+                last_read = load_last_read(path.name)
+                if isinstance(last_read, (int, float)) and last_read > 0:
+                    candidates.append((last_read, path))
+            except (OSError, ValueError, TypeError):
+                continue
+        for _last_read, path in sorted(candidates, key=lambda entry: entry[0], reverse=True):
+            try:
+                title, _author = peek_book_meta(path)
+                total = book_word_count(path)
+                if not total:
+                    continue
+                position, wpm, _theme = load_progress(path.name)
+                position = max(0, min(int(position), total - 1))
+                self.resume_book = {
+                    "path": path, "title": title,
+                    "fraction": position / total, "wpm": int(wpm),
+                }
+                break
+            except (OSError, ValueError, TypeError):
+                continue
+        hero = ("Continue reading", self.resume_book["path"]) if self.resume_book else ("Browse books", ROOT / "books")
+        self.menu_items = (hero,) + TOP_LEVEL_MENU_ITEMS
+
+    @staticmethod
+    def blend_color(foreground, background, amount):
+        fg = tuple(int(foreground[i:i + 2], 16) for i in (1, 3, 5))
+        bg = tuple(int(background[i:i + 2], 16) for i in (1, 3, 5))
+        return "#" + "".join(f"{round(a * amount + b * (1 - amount)):02x}" for a, b in zip(fg, bg))
+
+    def render_home_menu(self):
+        self.apply_theme()
+        canvas = tk.Canvas(self.content, highlightthickness=0, bd=0,
+                           bg=THEMES[self.theme_index]["bg"])
+        canvas.pack(fill="both", expand=True)
+        self.home_canvas = canvas
+        canvas.bind("<Configure>", lambda _event: self.draw_home_menu(canvas))
+        self.draw_home_menu(canvas)
+
+    def draw_home_menu(self, canvas):
+        """Draw the Resume first layout at its native 428 by 142 proportions."""
+        canvas.delete("all")
+        width, height = canvas.winfo_width(), canvas.winfo_height()
+        if width <= 1 or height <= 1:
+            return  # Configure will redraw once the canvas has its real size.
+        scale = min(width / 428, height / 142)
+        ox, oy = (width - 428 * scale) / 2, (height - 142 * scale) / 2
+        theme = THEMES[self.theme_index]
+        paper, ink = theme["bg"], theme["fg"]
+        soft = self.blend_color(ink, paper, 0.07)
+        muted = self.blend_color(ink, paper, 0.65)
+        canvas.configure(bg=paper)
+
+        def text(x, y, value, size, color=ink, anchor="w", weight="normal", tag=()):
+            return canvas.create_text(ox + x * scale, oy + y * scale,
+                text=value, anchor=anchor, fill=color,
+                font=("Helvetica", -max(1, round(size * scale)), weight), tags=tag)
+
+        def panel(x, y, w, h, color, radius=5, tag=()):
+            r = radius
+            points = (x+r,y, x+w-r,y, x+w,y, x+w,y+r,
+                      x+w,y+h-r, x+w,y+h, x+w-r,y+h,
+                      x+r,y+h, x,y+h, x,y+h-r, x,y+r, x,y)
+            scaled = [((ox if i % 2 == 0 else oy) + value * scale)
+                      for i, value in enumerate(points)]
+            canvas.create_polygon(*scaled, smooth=True, splinesteps=12,
+                                  fill=color, outline="", tags=tag)
+
+        text(16, 20, "tempo", 15, weight="bold")
+        text(412, 20, "HOME", 8, muted, anchor="e")
+        active = self.menu_index == 0
+        hero_bg, hero_fg = (ink, paper) if active else (soft, ink)
+        hero_muted = self.blend_color(hero_fg, hero_bg, 0.76)
+        panel(12, 34, 249, 94, hero_bg, radius=6, tag="home-0")
+        text(25, 49, "CONTINUE READING" if self.resume_book else "YOUR NEXT GOOD READ",
+             8, hero_muted, tag="home-0")
+        title = self.resume_book["title"] if self.resume_book else "Ready when you are."
+        title_font = tkfont.Font(family="Helvetica", size=-max(1, round(18 * scale)))
+        title_lines = self.wrap_flashcard_text(title, title_font, 222 * scale)
+        if len(title_lines) > 2:
+            last = title_lines[1]
+            while last and title_font.measure(last + "…") > 222 * scale:
+                last = last[:-1]
+            title_lines = [title_lines[0], last + "…"]
+        text(25, 60, "\n".join(title_lines), 18, hero_fg, anchor="nw", tag="home-0")
+        if self.resume_book:
+            meta = f'{self.resume_book["fraction"]:.0%} complete · {self.resume_book["wpm"]} WPM'
+            action = "Continue →"
+        else:
+            meta, action = "Choose a book from your library", "Browse books →"
+        text(25, 107, meta, 10, hero_muted, tag="home-0")
+        text(244, 120, action, 10, hero_fg, anchor="e", tag="home-0")
+        if self.resume_book:
+            panel(25, 119, 110, 2, self.blend_color(hero_fg, hero_bg, 0.22), radius=1, tag="home-0")
+            fraction = self.resume_book["fraction"]
+            if fraction > 0:
+                panel(25, 119, max(2, 110 * fraction), 2, hero_fg, radius=1, tag="home-0")
+        for index, (label, _path) in enumerate(TOP_LEVEL_MENU_ITEMS, start=1):
+            y = 35 + (index - 1) * 23
+            selected = self.menu_index == index
+            tag = f"home-{index}"
+            panel(273, y, 143, 22, ink if selected else paper, radius=4, tag=tag)
+            text(285, y + 11, label, 12, paper if selected else ink, tag=tag)
+            if selected:
+                text(405, y + 11, "›", 13, paper, anchor="e", tag=tag)
+        for index in range(len(self.menu_items)):
+            canvas.tag_bind(f"home-{index}", "<Button-1>",
+                            lambda _event, selected=index: self.activate_home_item(selected))
+
+    def activate_home_item(self, index):
+        if self.pending_center_tap:
+            self.root.after_cancel(self.pending_center_tap)
+            self.pending_center_tap = None
+        self.menu_index = index
+        self.select_menu()
 
     def render_scrolling_list(self, count, selected_index, label_for):
         """Render a vertically-centered, auto-scrolling window of labels —
@@ -418,7 +540,9 @@ class TempoApp:
         self.clear_content()
         self.set_chrome_visible(title=False, status=False)
         is_book_listing = self.menu_path is not None and self.menu_path.is_relative_to(ROOT / "books")
-        if is_book_listing:
+        if self.menu_path is None:
+            self.render_home_menu()
+        elif is_book_listing:
             self.render_book_list()
         else:
             selected = self.render_scrolling_list(
@@ -473,6 +597,9 @@ class TempoApp:
             selected_label.config(fg="red")
 
     def move_menu(self, amount):
+        if self.pending_center_tap:
+            self.root.after_cancel(self.pending_center_tap)
+            self.pending_center_tap = None
         self.menu_index = (self.menu_index + amount) % len(self.menu_items)
         self.render_menu()
 
@@ -480,8 +607,8 @@ class TempoApp:
         name, path = self.menu_items[self.menu_index]
         if name == "← Back":
             if self.menu_path in (ROOT / "books", ROOT / "flashcards"):
-                self.menu_path = None
-                self.menu_items = TOP_LEVEL_MENU_ITEMS
+                self.show_menu()
+                return
             else:
                 self.open_menu_folder(path)
             self.menu_index = 0
