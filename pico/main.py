@@ -70,6 +70,9 @@ THEMES = (
 # recolor Home, libraries, settings, stats, chapter lists or flashcards.
 INTERFACE_THEME = {"name": "Cream", "bg": "#f7f4ed", "fg": "#202020", "accent": "#c02a2a"}
 
+MENU_FONT_SIZES = (10, 12, 14, 16)
+READING_FONT_SIZES = (18, 22, 26, 30, 34, 38, 42)
+
 SETTING_SPECS = (
     {
         "key": "chapter_auto_pause",
@@ -96,12 +99,6 @@ SETTING_SPECS = (
         "format": lambda value: "Off" if value == 0 else f"{value} min",
     },
     {
-        "key": "font_family",
-        "label": "Reading font",
-        "options": ("Helvetica", "Courier", "Georgia", "Menlo"),
-        "format": lambda value: value,
-    },
-    {
         "key": "progress_display",
         "label": "Progress shown as",
         "options": ("words", "percent"),
@@ -112,6 +109,26 @@ SETTING_SPECS = (
         "label": "Show book title while reading",
         "options": (False, True),
         "format": lambda value: "On" if value else "Off",
+    },
+    {
+        "key": "menu_font_size",
+        "label": "Menu font size",
+        "options": MENU_FONT_SIZES,
+        "default": 12,
+        "format": lambda value: f"{value} px",
+    },
+    {
+        "key": "font_family",
+        "label": "Reading font face",
+        "options": ("Helvetica", "Courier", "Georgia", "Menlo"),
+        "format": lambda value: value,
+    },
+    {
+        "key": "reading_font_size",
+        "label": "Reading font size",
+        "options": READING_FONT_SIZES,
+        "default": 26,
+        "format": lambda value: f"{value} px",
     },
 )
 
@@ -477,6 +494,10 @@ class TempoApp:
     def blend_color(foreground, background, amount):
         return blend(foreground, background, amount)
 
+    def menu_font_scale(self):
+        size = self.settings.get('menu_font_size', 12)
+        return (size if size in MENU_FONT_SIZES else 12) / 12
+
     def render_home_menu(self):
         self.apply_theme()
         canvas = tk.Canvas(self.content, highlightthickness=0, bd=0,
@@ -496,6 +517,7 @@ class TempoApp:
         ox = (width - 428 * scale) / 2
         # Fill the window with a centered 122px menu group and 10px margins.
         oy = (height - 122 * scale) / 2 - 10 * scale
+        text_scale = self.menu_font_scale()
         theme = self.active_theme()
         paper, ink = theme["bg"], theme["fg"]
         soft = self.blend_color(ink, paper, 0.07)
@@ -504,7 +526,7 @@ class TempoApp:
         def text(x, y, value, size, color=ink, anchor="w", weight="normal", tag=()):
             return canvas.create_text(ox + x * scale, oy + y * scale,
                 text=value, anchor=anchor, fill=color,
-                font=(UI_FONT, -max(1, round(size * scale)), weight), tags=tag)
+                font=(UI_FONT, -max(1, round(size * scale * text_scale)), weight), tags=tag)
 
         def panel(x, y, w, h, color, radius=5, tag=()):
             rounded_rectangle(canvas, ox + x * scale, oy + y * scale,
@@ -517,14 +539,19 @@ class TempoApp:
         text(22, 28, "CONTINUE READING" if self.resume_book else "YOUR NEXT GOOD READ",
              9, hero_muted, tag="home-0")
         title = self.resume_book["title"] if self.resume_book else "Ready when you are."
-        title_font = tkfont.Font(family=UI_FONT, size=-max(1, round(20 * scale)))
-        title_lines = self.wrap_flashcard_text(title, title_font, 232 * scale)
+        title_size = 20
+        while title_size > 1:
+            title_font = tkfont.Font(family=UI_FONT, size=-max(1, round(title_size * scale * text_scale)))
+            title_lines = self.wrap_flashcard_text(title, title_font, 232 * scale)
+            if min(2, len(title_lines)) * title_font.metrics('linespace') <= 52 * scale:
+                break
+            title_size -= 1
         if len(title_lines) > 2:
             last = title_lines[1]
             while last and title_font.measure(last + "…") > 232 * scale:
                 last = last[:-1]
             title_lines = [title_lines[0], last + "…"]
-        text(22, 40, "\n".join(title_lines), 20, hero_fg, anchor="nw", tag="home-0")
+        text(22, 40, "\n".join(title_lines), title_size, hero_fg, anchor="nw", tag="home-0")
         if self.resume_book:
             meta = f'{self.resume_book["fraction"]:.0%} complete · {self.resume_book["wpm"]} WPM'
             action = "Continue →"
@@ -539,14 +566,20 @@ class TempoApp:
                 panel(22, 120, max(2, 104 * fraction), 2, hero_fg, radius=1, tag="home-0")
         row_gap = 3
         row_height = (122 - row_gap * (len(TOP_LEVEL_MENU_ITEMS) - 1)) / len(TOP_LEVEL_MENU_ITEMS)
+        nav_size = 15
+        while nav_size > 1:
+            nav_font = tkfont.Font(family=UI_FONT, size=-max(1, round(nav_size * scale * text_scale)))
+            if nav_font.metrics('linespace') <= (row_height - 2) * scale:
+                break
+            nav_size -= 1
         for index, (label, _path) in enumerate(TOP_LEVEL_MENU_ITEMS, start=1):
             y = 10 + (index - 1) * (row_height + row_gap)
             selected = self.menu_index == index
             tag = f"home-{index}"
             panel(276, y, 144, row_height, ink if selected else paper, radius=4, tag=tag)
-            text(288, y + row_height / 2, label, 15, paper if selected else ink, tag=tag)
+            text(288, y + row_height / 2, label, nav_size, paper if selected else ink, tag=tag)
             if selected:
-                text(408, y + row_height / 2, "›", 16, paper, anchor="e", tag=tag)
+                text(408, y + row_height / 2, "›", nav_size, paper, anchor="e", tag=tag)
         for index in range(len(self.menu_items)):
             canvas.tag_bind(f"home-{index}", "<Button-1>",
                             lambda _event, selected=index: self.activate_home_item(selected))
@@ -599,7 +632,7 @@ class TempoApp:
                 surface.bind_action(tag, lambda i=index: self.activate_list_row(i, index_attr, on_select))
             if not count:
                 surface.text(24, 75, 'Nothing here yet.', 14, 'muted')
-        self.page_surface = Surface(self.content, self.active_theme(), draw)
+        self.page_surface = Surface(self.content, self.active_theme(), draw, text_scale=self.menu_font_scale())
 
     def activate_list_row(self, index, index_attr, on_select):
         if self.pending_center_tap:
@@ -826,7 +859,7 @@ class TempoApp:
                 surface.panel(12, y, 404, 22, radius=4)
                 surface.text(24, y + 11, key, 12, width=145)
                 surface.text(404, y + 11, action, 11, 'muted', anchor='e', width=228)
-        self.page_surface = Surface(self.content, self.active_theme(), draw)
+        self.page_surface = Surface(self.content, self.active_theme(), draw, text_scale=self.menu_font_scale())
 
     def show_settings(self):
         self.settings_index = 0
@@ -836,7 +869,7 @@ class TempoApp:
     def render_settings(self):
         rows = [{'label': 'Back', 'detail': '←'}]
         for spec in SETTING_SPECS:
-            value = self.settings.get(spec['key'], spec['options'][0])
+            value = self.settings.get(spec['key'], spec.get('default', spec['options'][0]))
             rows.append({'label': spec['label'], 'detail': spec['format'](value)})
         self.render_list_page('Settings', rows, self.settings_index,
                               'settings_index', self.select_setting)
@@ -852,7 +885,7 @@ class TempoApp:
             return
         spec = SETTING_SPECS[self.settings_index - 1]
         options = spec["options"]
-        current = self.settings.get(spec["key"], options[0])
+        current = self.settings.get(spec["key"], spec.get("default", options[0]))
         current_option_index = options.index(current) if current in options else 0
         self.settings[spec["key"]] = options[(current_option_index + 1) % len(options)]
         save_settings(self.settings)
@@ -882,7 +915,7 @@ class TempoApp:
                     size -= 1
                 surface.text(x + 12, 69, value, size)
                 surface.text(x + 12, 99, label, 8, 'muted')
-        self.page_surface = Surface(self.content, self.active_theme(), draw)
+        self.page_surface = Surface(self.content, self.active_theme(), draw, text_scale=self.menu_font_scale())
 
     def open_menu_folder(self, path, keep_index=False):
         self.menu_path = path
@@ -1011,7 +1044,8 @@ class TempoApp:
         center = self.reader.position
         word = self.reader.words[center]
         pivot = self.orp_index(word)
-        size = 26
+        requested_size = self.settings.get('reading_font_size', 26)
+        size = requested_size if requested_size in READING_FONT_SIZES else 26
         while size > 1:
             measure = surface.font(size, family)
             if theme.get('orp') and not self.scrolling_preview:
@@ -1025,7 +1059,7 @@ class TempoApp:
             size -= 1
         measure = surface.font(size, family)
         width = measure.measure(word) / surface.scale
-        context_size = min(14, size)
+        context_size = min(round(size * 14 / 26), size)
         context_font = surface.font(context_size, family)
         if self.scrolling_preview:
             preview = [word]
@@ -1200,7 +1234,7 @@ class TempoApp:
             surface.text(214, 111, 'Back to library', 13, 'paper',
                          anchor='center', tag='back-to-library')
             surface.bind_action('back-to-library', self.back_to_library)
-        self.page_surface = Surface(self.content, self.active_theme(), draw)
+        self.page_surface = Surface(self.content, self.active_theme(), draw, text_scale=self.menu_font_scale())
 
     def back_to_library(self):
         self.screen = "menu"
@@ -1294,7 +1328,7 @@ class TempoApp:
             font = surface.font(size, family)
             lines = self.wrap_flashcard_text(text, font, 370 * surface.scale)
             surface.text(214, 84, '\n'.join(lines), size, anchor='center', family=family)
-        self.page_surface = Surface(self.content, self.active_theme(), draw)
+        self.page_surface = Surface(self.content, self.active_theme(), draw, text_scale=self.menu_font_scale())
 
     @staticmethod
     def wrap_flashcard_text(text, font, max_width):

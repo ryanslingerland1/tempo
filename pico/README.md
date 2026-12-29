@@ -27,6 +27,19 @@ remain clipped to their label area, then scroll after one second of hovering or
 remaining selected. Scrolling pauses at each end and resets when the row loses
 hover/selection. Sorting still uses the original title or author metadata.
 
+## Font sizes
+
+Settings has independent **Menu font size** (10, 12, 14 or 16 px) and
+**Reading font size** (18–42 px). Their defaults are 12 and 26, preserving the
+existing appearance. **Reading font face** sits beside Reading font size in
+Settings and offers Helvetica, Courier, Georgia and Menlo. Menu size scales interface typography, including Home,
+libraries, settings, Help, stats and flashcards. Reading size controls the focal
+word and its nearby context; it does not resize the menu or status footer.
+
+These are base sizes at the native 428×142 layout; resizing the window scales
+them as before. Long labels still truncate or scroll, and titles/words shrink
+when necessary to fit. Both preferences are saved automatically.
+
 ## Reading status and sorting
 
 Each library book shows **Unread**, **In progress**, or **Finished** beside its
@@ -61,7 +74,7 @@ shortened to fit, and selected rows stay visible while navigating.
 
 Pages scale with the window from the native 428×142 layout. Home, libraries,
 chapters, settings, stats, deck actions and flashcards use a fixed cream interface
-theme, independent of the reader. **Reading font** changes only the reader text;
+theme, independent of the reader. **Reading font face** changes only the reader text;
 navigation and flashcards keep the common interface font. The reader retains its
 ORP highlighting, context preview and status footer. **Show book title while reading** in
 Settings optionally adds a small title above the reading word; it is off by

@@ -356,6 +356,90 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(bm.load_book_status('old.txt'), 'finished')
         self.assertEqual(bm.load_progress('old.txt'), (12, 500, 'ORP Night'))
 
+    def test_font_size_defaults_persist_and_are_independent(self):
+        indexes = {spec['key']: i + 1 for i, spec in enumerate(app.SETTING_SPECS)}
+        self.assertEqual(self.ui.menu_font_scale(), 1)
+        self.ui.start_book(self.book)
+        self.ui.reader.words = ['Word']
+        self.ui.reader.position = 0
+        self.ui.render_reading()
+        canvas = self.check_page()
+        word = next(i for i in canvas.find_all() if canvas.type(i) == 'text' and canvas.itemcget(i, 'text') == 'Word')
+        original_size = app.tkfont.Font(font=canvas.itemcget(word, 'font')).cget('size')
+        self.ui.show_settings()
+        self.ui.settings_index = indexes['menu_font_size']
+        self.ui.select_setting()
+        self.assertEqual(self.ui.settings['menu_font_size'], 14)
+        self.assertEqual(bm.load_settings()['menu_font_size'], 14)
+        self.ui.screen = 'read'
+        self.ui.render_reading()
+        canvas = self.check_page()
+        word = next(i for i in canvas.find_all() if canvas.type(i) == 'text' and canvas.itemcget(i, 'text') == 'Word')
+        self.assertEqual(app.tkfont.Font(font=canvas.itemcget(word, 'font')).cget('size'), original_size)
+        self.ui.show_settings()
+        self.ui.settings_index = indexes['reading_font_size']
+        self.ui.select_setting()
+        self.assertEqual(self.ui.settings['reading_font_size'], 30)
+        saved = bm.load_settings()
+        self.assertEqual((saved['menu_font_size'], saved['reading_font_size']), (14, 30))
+        self.ui.screen = 'read'
+        self.ui.render_reading()
+        canvas = self.check_page()
+        word = next(i for i in canvas.find_all() if canvas.type(i) == 'text' and canvas.itemcget(i, 'text') == 'Word')
+        new_size = app.tkfont.Font(font=canvas.itemcget(word, 'font')).cget('size')
+        self.assertGreater(abs(new_size), abs(original_size))
+        self.assertEqual(self.ui.menu_font_scale(), 14 / 12)
+
+    def test_font_size_extremes_fit_compact_and_enlarged_windows(self):
+        for geometry in ('428x142', '856x284'):
+            self.root.geometry(geometry)
+            for size in (min(app.MENU_FONT_SIZES), max(app.MENU_FONT_SIZES)):
+                self.ui.settings['menu_font_size'] = size
+                self.ui.show_menu()
+                self.root.update()
+                canvas = self.ui.home_canvas
+                for item in canvas.find_all():
+                    box = canvas.bbox(item)
+                    self.assertGreaterEqual(box[0], 0)
+                    self.assertGreaterEqual(box[1], 0)
+                    self.assertLessEqual(box[2], canvas.winfo_width())
+                    self.assertLessEqual(box[3], canvas.winfo_height())
+                hero = canvas.find_withtag('home-0')
+                self.assertLess(canvas.bbox(hero[2])[3], canvas.bbox(hero[3])[1])
+                self.ui.open_menu_folder(self.base/'books')
+                self.check_page()
+                self.ui.show_settings()
+                for i in range(len(app.SETTING_SPECS) + 1):
+                    self.ui.settings_index = i
+                    self.ui.render_settings()
+                    self.check_page()
+                self.ui.show_help()
+                for i in range(len(app.HELP_PAGES)):
+                    self.ui.help_index = i
+                    self.ui.render_help()
+                    self.check_page()
+                self.ui.show_stats()
+                self.check_page()
+                self.ui.start_cards(self.deck)
+                self.check_page()
+                self.ui.card_index = 1
+                self.ui.render_card()
+                self.check_page()
+                self.ui.cards = []
+                self.ui.render_card()
+                self.check_page()
+                self.ui.screen = 'finished'
+                self.ui.render_book_finished()
+                self.check_page()
+                for reading_size in (min(app.READING_FONT_SIZES), max(app.READING_FONT_SIZES)):
+                    self.ui.settings['reading_font_size'] = reading_size
+                    self.ui.start_book(self.book)
+                    self.check_page()
+                    self.ui.scrolling_preview = True
+                    self.ui.render_reading()
+                    self.check_page()
+                    self.ui.scrolling_preview = False
+
     def test_controls_and_save_behavior(self):
         self.ui.open_menu_folder(self.base/'books')
         self.ui.menu_index = 1

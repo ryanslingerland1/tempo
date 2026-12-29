@@ -112,13 +112,14 @@ def blend(foreground, background, amount):
 
 class Surface(tk.Canvas):
     """A responsive 428px-wide canvas using the home screen's design language."""
-    def __init__(self, parent, theme, draw, height=142):
+    def __init__(self, parent, theme, draw, height=142, text_scale=1):
         super().__init__(parent, width=1, height=1, highlightthickness=0, bd=0, bg=theme['bg'])
         self.colors = dict(paper=theme['bg'], ink=theme['fg'], accent=theme['accent'],
                            muted=blend(theme['fg'], theme['bg'], .65),
                            soft=blend(theme['fg'], theme['bg'], .07),
                            line=blend(theme['fg'], theme['bg'], .16))
         self.design_height = height
+        self.text_scale = text_scale
         self.draw = draw
         self.scale = 1
         self.ox = self.oy = 0
@@ -143,7 +144,7 @@ class Surface(tk.Canvas):
         return self.colors.get(value, value)
 
     def font(self, size, family=UI_FONT, weight='normal'):
-        return tkfont.Font(self, family=family, size=-max(1, round(size * self.scale)), weight=weight)
+        return tkfont.Font(self, family=family, size=-max(1, round(size * self.scale * self.text_scale)), weight=weight)
 
     def ellipsis(self, value, size, width, family=UI_FONT, weight='normal'):
         value = ' '.join(str(value).split())
@@ -160,7 +161,7 @@ class Surface(tk.Canvas):
             value = self.ellipsis(value, size, width, family, weight)
         return self.create_text(self.ox + x * self.scale, self.oy + y * self.scale,
             text=value, fill=self.color(color), anchor=anchor,
-            font=(family, -max(1, round(size * self.scale)), weight), tags=tag)
+            font=(family, -max(1, round(size * self.scale * self.text_scale)), weight), tags=tag)
 
     def panel(self, x, y, width, height, color='soft', radius=5, tag=()):
         return rounded_rectangle(self, self.ox + x * self.scale, self.oy + y * self.scale,
@@ -173,13 +174,14 @@ class Surface(tk.Canvas):
         if self.font(12).measure(value) <= (width - 4) * self.scale:
             self.text(x, y, value, 12, foreground, tag=tag)
             return
+        height = round(min(22 * self.scale, max(20 * self.scale, self.font(12).metrics('linespace') + 2 * self.scale)))
         label = ScrollingLabel(self, value, round(width * self.scale),
-            round(20 * self.scale), (UI_FONT, -max(1, round(12 * self.scale))),
+            height, (UI_FONT, -max(1, round(12 * self.scale * self.text_scale))),
             self.color(foreground), self.color(background), selected, self.scale, on_click)
         self.scrolling_labels.append(label)
         self.create_window(self.ox + x * self.scale, self.oy + y * self.scale,
                            window=label, anchor='w', width=round(width * self.scale),
-                           height=round(20 * self.scale), tags=tag)
+                           height=height, tags=tag)
 
     def header(self, title, detail=''):
         self.text(16, 20, title, 15, weight='bold', width=205)
