@@ -27,6 +27,23 @@ remain clipped to their label area, then scroll after one second of hovering or
 remaining selected. Scrolling pauses at each end and resets when the row loses
 hover/selection. Sorting still uses the original title or author metadata.
 
+## Reading status and sorting
+
+Each library book shows **Unread**, **In progress**, or **Finished** beside its
+progress bar. Previewing an unread book does not start it. Starting playback
+(or saving a position beyond the start) marks it in progress. Reading the last
+word records Finished and fills its progress bar completely.
+
+The library's **Sort by** row cycles through Author, Title, Recently Read,
+**In progress first**, and **Finished first**. These sorts prioritize matching
+books while keeping the other books visible, and the sort choice is saved.
+Home's Continue reading panel only picks books in progress.
+
+Opening a finished book prepares it at the beginning for a reread. Its Finished
+status stays until playback actually starts, then becomes In progress again.
+Older position-only saves remain supported; finishing a book after this update
+records an explicit finished flag.
+
 ## Help
 
 Open **Help** from the home menu for the Pico's three-button controls for menus,

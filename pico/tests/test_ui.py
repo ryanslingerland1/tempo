@@ -233,6 +233,7 @@ class InterfaceTests(unittest.TestCase):
         self.root.after_cancel(self.ui.read_job)
         self.ui.advance_reading()
         self.assertEqual(self.ui.screen, 'finished')
+        self.assertEqual(bm.load_book_status(book.name), 'finished')
         self.assertFalse(self.ui.reader.running)
         self.assertIsNone(self.ui.read_job)
         self.assertIsNone(self.ui.sleep_timer_job)
@@ -281,6 +282,79 @@ class InterfaceTests(unittest.TestCase):
         self.check_page()
         self.assertEqual(self.ui.screen, 'menu')
         self.assertEqual(self.ui.menu_path, book.parent)
+
+    def test_library_states_preview_finish_and_reread(self):
+        book = self.base / 'books' / 'states.txt'
+        book.write_text('First second last.')
+        self.assertEqual(bm.load_book_status(book.name), 'unread')
+        self.ui.start_book(book)
+        self.ui.stop_reading()  # Merely previewing the first word is still unread.
+        self.assertEqual(bm.load_book_status(book.name), 'unread')
+        self.ui.resume_reading()
+        self.ui.pause_reading()
+        self.assertEqual(self.ui.reader.position, 0)
+        self.assertEqual(bm.load_book_status(book.name), 'in_progress')
+        self.ui.reader.position = len(self.ui.reader.words) - 1
+        self.ui.resume_reading()
+        self.root.after_cancel(self.ui.read_job)
+        self.ui.advance_reading()
+        self.assertEqual(bm.load_book_status(book.name), 'finished')
+        self.assertEqual(self.ui.book_progress_fraction(book), 1)
+        self.ui.return_to_menu()
+        self.assertEqual(self.ui.resume_book['path'], self.book)  # Skip the finished book.
+        self.ui.start_book(book)
+        self.assertEqual(self.ui.reader.position, 0)  # Ready to reread.
+        self.ui.stop_reading()
+        self.assertEqual(bm.load_book_status(book.name), 'finished')
+        self.ui.resume_reading()
+        self.ui.pause_reading()
+        self.assertEqual(bm.load_book_status(book.name), 'in_progress')
+
+    def test_status_sorting_badges_and_persisted_sort(self):
+        paths = [self.base / 'books' / name for name in ('alpha.txt', 'beta.txt', 'gamma.txt')]
+        for path in paths:
+            path.write_text('One two three four.')
+        bm.save_progress(paths[1].name, 0, 300, 'Classic', started=True)
+        bm.save_progress(paths[2].name, 3, 300, 'Night', finished=True)
+        self.ui.book_sort_mode = 'in_progress'
+        self.assertEqual([p for _, p in self.ui.sorted_book_entries(paths)], [paths[1], paths[0], paths[2]])
+        self.ui.book_sort_mode = 'finished'
+        self.assertEqual([p for _, p in self.ui.sorted_book_entries(paths)], [paths[2], paths[1], paths[0]])
+        self.ui.book_sort_mode = 'recent'
+        self.ui.open_menu_folder(self.base / 'books')
+        self.ui.menu_index = 1
+        self.ui.select_menu()
+        self.assertEqual(self.ui.book_sort_mode, 'in_progress')
+        self.assertEqual(bm.load_settings()['book_sort_mode'], 'in_progress')
+        self.ui.select_menu()
+        self.assertEqual(self.ui.book_sort_mode, 'finished')
+        self.assertEqual(bm.load_settings()['book_sort_mode'], 'finished')
+        for path, status in zip(paths, ('Unread', 'In progress', 'Finished')):
+            self.ui.menu_index = next(i for i, (_, p) in enumerate(self.ui.menu_items) if p == path)
+            self.ui.render_menu()
+            canvas = self.check_page()
+            badges = [i for i in canvas.find_withtag('book-status')
+                      if f'row-{self.ui.menu_index}' in canvas.gettags(i)]
+            self.assertEqual(len(badges), 1)
+            self.assertEqual(canvas.itemcget(badges[0], 'text'), status)
+        self.assertEqual(self.ui.book_progress_fraction(paths[0]), 0)
+        self.assertEqual(self.ui.book_progress_fraction(paths[2]), 1)
+
+    def test_legacy_progress_and_existing_save_api_remain_compatible(self):
+        bm.PROGRESS_FILE.write_text(json.dumps({
+            'old.txt': {'position': 12, 'wpm': 400, 'theme': 'Night', 'last_read': 1},
+            'preview.txt': {'position': 0, 'wpm': 300, 'theme': 'Classic', 'last_read': 2},
+        }))
+        self.assertEqual(bm.load_book_status('old.txt'), 'in_progress')
+        self.assertEqual(bm.load_book_status('preview.txt'), 'unread')
+        self.assertEqual(bm.load_book_status('new.txt'), 'unread')
+        self.assertEqual(bm.load_progress('old.txt'), (12, 400, 'Night'))
+        bm.save_progress('old.txt', 12, 450, 'ORP')
+        self.assertEqual(bm.load_book_status('old.txt'), 'in_progress')
+        bm.save_progress('old.txt', 12, 450, 'ORP', finished=True)
+        bm.save_progress('old.txt', 12, 500, 'ORP Night')
+        self.assertEqual(bm.load_book_status('old.txt'), 'finished')
+        self.assertEqual(bm.load_progress('old.txt'), (12, 500, 'ORP Night'))
 
     def test_controls_and_save_behavior(self):
         self.ui.open_menu_folder(self.base/'books')

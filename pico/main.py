@@ -15,6 +15,7 @@ from bookmanager import (
     load_flashcard_session,
     load_flashcard_metrics,
     load_last_read,
+    load_book_status,
     load_progress,
     load_settings,
     load_stats,
@@ -46,7 +47,10 @@ BOOK_SORT_LABELS = {
     "author": "Sort: Author A-Z",
     "title": "Sort: Title A-Z",
     "recent": "Sort: Recently Read",
+    "in_progress": "Sort: In progress first",
+    "finished": "Sort: Finished first",
 }
+BOOK_STATUS_LABELS = {"unread": "Unread", "in_progress": "In progress", "finished": "Finished"}
 HOLD_MS = 500
 REPEAT_MS = 200
 SEEK_INITIAL_REPEAT_MS = 350
@@ -153,6 +157,8 @@ class TempoApp:
         self.settings = load_settings()
         self.settings_index = 0
         self.book_sort_mode = self.settings.get("book_sort_mode", "recent")
+        if self.book_sort_mode not in BOOK_SORT_LABELS:
+            self.book_sort_mode = "recent"
         self.screen = "menu"
         self.menu_items = []
         self.menu_index = 0
@@ -161,6 +167,8 @@ class TempoApp:
         self.book_path = None
         self.book_title = None
         self.book_author = None
+        self.book_started = False
+        self.book_finished = False
         self.chapters = []
         self.chapter_titles_by_position = {}
         self.chapter_book_path = None
@@ -440,6 +448,8 @@ class TempoApp:
         candidates = []
         for path in sorted((ROOT / "books").rglob("*.txt")):
             try:
+                if load_book_status(path.name) != "in_progress":
+                    continue
                 last_read = load_last_read(path.name)
                 if isinstance(last_read, (int, float)) and last_read > 0:
                     candidates.append((last_read, path))
@@ -569,13 +579,16 @@ class TempoApp:
                 surface.panel(12, y, 404, 22, 'ink' if active else 'paper', radius=4, tag=tag)
                 color = 'paper' if active else 'ink'
                 detail_color = 'paper' if active else 'muted'
-                label_width = 298 if 'progress' in row else 245 if row.get('detail') else 365
+                label_width = 228 if 'status' in row else 298 if 'progress' in row else 245 if row.get('detail') else 365
                 if row.get('scroll_name'):
                     surface.scrolling_text(24, y + 11, row['label'], label_width, active, tag,
                         lambda i=index: self.activate_list_row(i, index_attr, on_select))
                 else:
                     surface.text(24, y + 11, row['label'], 12, color, width=label_width, tag=tag)
                 if 'progress' in row:
+                    if 'status' in row:
+                        surface.text(322, y + 11, row['status'], 9, detail_color,
+                                     anchor='e', width=62, tag=(tag, 'book-status'))
                     surface.progress(339, y + 10, 52, row['progress'], color,
                                      blend(surface.color(color), surface.color('ink' if active else 'paper'), .2), tag=tag)
                 elif row.get('detail'):
@@ -620,6 +633,7 @@ class TempoApp:
                 row['detail'] = 'Folder'
             elif is_books and isinstance(path, Path):
                 row['progress'] = self.book_progress_fraction(path)
+                row['status'] = BOOK_STATUS_LABELS[load_book_status(path.name)]
                 row['scroll_name'] = True
             rows.append(row)
         self.render_list_page(title, rows, self.menu_index, 'menu_index', self.select_menu)
@@ -892,18 +906,23 @@ class TempoApp:
         books = []
         for entry_path in book_files:
             title, author = peek_book_meta(entry_path)
-            last_read = load_last_read(entry_path.name) if self.book_sort_mode == "recent" else 0
-            books.append((entry_path, title, author, last_read))
+            last_read = load_last_read(entry_path.name)
+            status = load_book_status(entry_path.name)
+            books.append((entry_path, title, author, last_read, status))
 
         if self.book_sort_mode == "recent":
             books.sort(key=lambda book: -book[3])
         elif self.book_sort_mode == "author":
             books.sort(key=lambda book: (book[2] is None, (book[2] or "").lower(), book[1].lower()))
+        elif self.book_sort_mode in ("in_progress", "finished"):
+            statuses = (("in_progress", "unread", "finished") if self.book_sort_mode == "in_progress"
+                        else ("finished", "in_progress", "unread"))
+            books.sort(key=lambda book: (statuses.index(book[4]), -book[3], book[1].lower()))
         else:  # "title"
             books.sort(key=lambda book: book[1].lower())
 
         return [(f"{title} - {author}" if author else title, entry_path)
-                for entry_path, title, author, _last_read in books]
+                for entry_path, title, author, _last_read, _status in books]
 
     def cycle_book_sort(self):
         modes = list(BOOK_SORT_LABELS)
@@ -914,14 +933,26 @@ class TempoApp:
         self.open_menu_folder(self.menu_path, keep_index=True)
 
     def book_progress_fraction(self, path):
+        status = load_book_status(path.name)
+        if status == "finished":
+            return 1
+        if status == "unread":
+            return 0
         position, _wpm, _theme = load_progress(path.name)
         total = book_word_count(path)
-        return position / total if total else 0
+        return max(0, min(1, position / total)) if total else 0
 
     def start_book(self, path, start_position=None):
         words, title, author, paragraph_ends, chapters = load_book(path)
         default_wpm = self.settings.get("default_wpm", 300)
         position, wpm, saved_theme = load_progress(path.name, default_wpm=default_wpm)
+        state = load_book_status(path.name)
+        self.book_started = state != "unread"
+        self.book_finished = state == "finished"
+        # Opening a finished book prepares a reread. Keep its Finished badge
+        # until playback actually starts, rather than clearing it on preview.
+        if self.book_finished and start_position is None:
+            position = 0
         if start_position is not None:
             position = start_position
         theme_name = saved_theme or self.settings.get("default_theme", THEMES[0]["name"])
@@ -1102,6 +1133,8 @@ class TempoApp:
             self.resume_reading()
 
     def resume_reading(self):
+        self.book_started = True
+        self.book_finished = False
         self.reader.running = True
         self.read_tick()
 
@@ -1129,6 +1162,8 @@ class TempoApp:
         # seconds — that's the real, pacing-aware time to credit as "read".
         self.pending_words_read += 1
         self.pending_seconds_read += self.last_scheduled_delay
+        self.book_started = True
+        self.book_finished = False
         if self.reader.position == len(self.reader.words) - 1:
             self.finish_book()
             return
@@ -1142,6 +1177,8 @@ class TempoApp:
         if self.screen == "finished":
             return
         self.reader.running = False
+        self.book_started = True
+        self.book_finished = True
         self.scrolling_preview = False
         if self.pending_center_tap:
             self.root.after_cancel(self.pending_center_tap)
@@ -1205,6 +1242,8 @@ class TempoApp:
                 self.reader.position,
                 self.reader.wpm,
                 THEMES[self.theme_index]["name"],
+                started=self.book_started or self.reader.position > 0,
+                finished=self.book_finished,
             )
         if self.reader:
             self.reader.running = False
