@@ -122,6 +122,14 @@ To reset a deck, highlight it in the Flashcards list and double-tap Center. Sele
 }
 ```
 
+## Finishing a book
+
+After the final word's full display time, reading stops and a cream **Book
+finished** screen appears. The final position, reading theme, words read and
+reading time are saved once; the sleep timer is cancelled. Select **Back to
+library** with Center (or click it) to return to that book's folder with the
+book highlighted. Holding Center also returns to the library.
+
 ## Reading themes
 
 Reading themes affect only the reading screen, including its status footer,

@@ -311,6 +311,9 @@ class TempoApp:
                 self.render_help()
             else:
                 self.leave_help()
+        elif self.screen == "finished":
+            if button == "center":
+                self.back_to_library()
         elif self.screen == "chapters":
             if button == "left":
                 self.move_chapters(-1)
@@ -367,6 +370,10 @@ class TempoApp:
         if button == "center" and self.pending_center_tap:
             self.root.after_cancel(self.pending_center_tap)
             self.pending_center_tap = None
+        if self.screen == "finished":
+            if button == "center":
+                self.back_to_library()
+            return
         if self.screen == "menu" and button == "center":
             self.root.destroy()
             return
@@ -1122,11 +1129,51 @@ class TempoApp:
         # seconds — that's the real, pacing-aware time to credit as "read".
         self.pending_words_read += 1
         self.pending_seconds_read += self.last_scheduled_delay
+        if self.reader.position == len(self.reader.words) - 1:
+            self.finish_book()
+            return
         self.reader.move(1)
         if self.settings.get("chapter_auto_pause", True) and self.reader.position in self.chapter_titles_by_position:
             self.pause_for_chapter()
             return
         self.read_tick()
+
+    def finish_book(self):
+        if self.screen == "finished":
+            return
+        self.reader.running = False
+        self.scrolling_preview = False
+        if self.pending_center_tap:
+            self.root.after_cancel(self.pending_center_tap)
+            self.pending_center_tap = None
+        self.cancel_sleep_timer()
+        self.stop_reading()
+        self.screen = "finished"
+        self.render_book_finished()
+
+    def render_book_finished(self):
+        self.clear_content()
+        self.set_chrome_visible(title=False, status=False)
+        self.apply_theme()
+        def draw(surface):
+            surface.text(214, 43, 'Book finished', 24, anchor='center')
+            surface.text(214, 72, self.book_title or '', 12, 'muted',
+                         anchor='center', width=396)
+            surface.panel(104, 96, 220, 30, 'ink', radius=5, tag='back-to-library')
+            surface.text(214, 111, 'Back to library', 13, 'paper',
+                         anchor='center', tag='back-to-library')
+            surface.bind_action('back-to-library', self.back_to_library)
+        self.page_surface = Surface(self.content, self.active_theme(), draw)
+
+    def back_to_library(self):
+        self.screen = "menu"
+        folder = self.book_path.parent if self.book_path else ROOT / "books"
+        if not folder.is_dir():
+            folder = ROOT / "books"
+        self.open_menu_folder(folder)
+        self.menu_index = next((index for index, (_name, path) in enumerate(self.menu_items)
+                                if path == self.book_path), 0)
+        self.render_menu()
 
     def pause_for_chapter(self):
         self.reader.running = False

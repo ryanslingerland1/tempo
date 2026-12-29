@@ -210,6 +210,78 @@ class InterfaceTests(unittest.TestCase):
         self.check_page()
         self.assertTrue(all(item.disposed and item.job is None for item in labels))
 
+    def test_book_finishes_after_last_word_and_returns_to_its_library(self):
+        book = self.base / 'books' / 'nested' / 'ending.txt'
+        book.write_text('%%TEMPO-META%%\nTitle: A finished book with a long title that should fit on the completion screen\n\nFirst final.')
+        baseline = bm.load_stats()
+        self.ui.settings['sleep_timer'] = 15
+        self.ui.start_book(book)
+        self.ui.theme_index = 5
+        sleep_timer = self.ui.sleep_timer_job
+        self.ui.resume_reading()
+        first_delay = self.ui.last_scheduled_delay
+        self.assertTrue(self.ui.reader.running)
+        # Simulate the first word's timer expiring; reaching the last word
+        # must not finish until that last word has had its own display time.
+        self.root.after_cancel(self.ui.read_job)
+        self.ui.advance_reading()
+        self.assertEqual(self.ui.reader.position, 1)
+        self.assertEqual(self.ui.screen, 'read')
+        self.assertTrue(self.ui.reader.running)
+        final_delay = self.ui.last_scheduled_delay
+        self.assertIsNotNone(self.ui.read_job)
+        self.root.after_cancel(self.ui.read_job)
+        self.ui.advance_reading()
+        self.assertEqual(self.ui.screen, 'finished')
+        self.assertFalse(self.ui.reader.running)
+        self.assertIsNone(self.ui.read_job)
+        self.assertIsNone(self.ui.sleep_timer_job)
+        self.assertIsNone(self.ui.pending_center_tap)
+        with self.assertRaises(tk.TclError):
+            self.root.tk.call('after', 'info', sleep_timer)
+        self.assertEqual(bm.load_progress(book.name), (1, 300, 'ORP Night'))
+        stats = bm.load_stats()
+        self.assertEqual(stats['total_words_read'] - baseline['total_words_read'], 2)
+        self.assertAlmostEqual(stats['total_seconds_read'] - baseline['total_seconds_read'],
+                               first_delay + final_delay, places=5)
+        for geometry in ('428x142', '856x284'):
+            self.root.geometry(geometry)
+            canvas = self.check_page()
+            self.assertEqual(canvas.cget('bg'), app.INTERFACE_THEME['bg'])
+            self.assertFalse(self.ui.status.winfo_ismapped())
+            self.assertTrue(canvas.find_withtag('back-to-library'))
+        self.ui.advance_reading()  # A stale callback cannot count the final word again.
+        self.ui.finish_book()
+        self.ui.tap('left')
+        self.ui.tap('right')
+        self.assertEqual(bm.load_stats(), stats)
+        self.assertEqual(self.ui.screen, 'finished')
+        self.ui.tap('center')
+        self.check_page()
+        self.assertEqual(self.ui.screen, 'menu')
+        self.assertEqual(self.ui.menu_path, book.parent)
+        self.assertEqual(self.ui.menu_items[self.ui.menu_index][1], book)
+
+    def test_single_word_book_finishes_once_and_hold_center_returns_to_library(self):
+        book = self.base / 'books' / 'one.txt'
+        book.write_text('End.')
+        baseline = bm.load_stats()['total_words_read']
+        self.ui.start_book(book)
+        self.ui.resume_reading()
+        self.assertEqual(self.ui.screen, 'read')
+        self.root.after_cancel(self.ui.read_job)
+        self.ui.advance_reading()
+        self.check_page()
+        self.assertEqual(self.ui.screen, 'finished')
+        self.assertEqual(self.ui.reader.position, 0)
+        self.assertEqual(bm.load_stats()['total_words_read'], baseline + 1)
+        self.ui.advance_reading()
+        self.assertEqual(bm.load_stats()['total_words_read'], baseline + 1)
+        self.ui.hold('center')
+        self.check_page()
+        self.assertEqual(self.ui.screen, 'menu')
+        self.assertEqual(self.ui.menu_path, book.parent)
+
     def test_controls_and_save_behavior(self):
         self.ui.open_menu_folder(self.base/'books')
         self.ui.menu_index = 1
