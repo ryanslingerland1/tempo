@@ -19,6 +19,18 @@ Center on Continue opens that book's chapter list, like a book in the library.
 This is the Mac prototype in `pico/`. Changes here are only ported to
 `pico_hardware/` and uploaded to the device when explicitly requested.
 
+## Interface style
+
+Libraries, chapters, settings and deck actions share compact headers, scrolling
+rows with filled selections, and muted footers. Stats and flashcards use the same
+colors, Helvetica typography and rounded panels as Home. Long row labels are
+shortened to fit, and selected rows stay visible while navigating.
+
+Pages scale with the window from the native 428×142 layout. Reading themes still
+apply throughout the app. **Reading font** changes only the reader text;
+navigation and flashcards keep the common interface font. The reader retains its
+ORP highlighting, context preview and status footer.
+
 ## Run
 
 Keyboard controls mirror the three physical buttons: Left/A, Center/Space/Enter/S,
@@ -91,3 +103,15 @@ To reset a deck, highlight it in the Flashcards list and double-tap Center. Sele
 ## Reading themes
 
 The default themes can display the focused word with nearby context when it fits. The **Focus** theme always shows one word. The **ORP** and **ORP Night** themes show one word and color its estimated Optimal Recognition Point character.
+
+## UI checks
+
+Run in a graphical Mac session:
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+These checks use temporary books and saved data; they cover all pages and
+themes at native/doubled sizes, reader-footer visibility, long labels and words,
+and navigation, saving, chapter jumps and flashcard reset behavior.

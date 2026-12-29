@@ -1,0 +1,166 @@
+"""Native Tk integration checks. Requires a graphical Mac session."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import tkinter as tk
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import bookmanager as bm
+import main as app
+from ui import Surface
+
+
+class InterfaceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name)
+        for folder in ('books/nested', 'flashcards', 'data'):
+            (self.base / folder).mkdir(parents=True)
+        self.book = self.base / 'books' / 'long.txt'
+        self.book.write_text('%%TEMPO-META%%\nTitle: A Very Long Book Title That Needs To Fit On A Small Screen\nAuthor: Test\n\n\u200cChapter One\n\n' + ' '.join(['before', 'recognition', 'after'] * 100) + '\n\n\u200cChapter Two\n\nFinal words.')
+        self.deck = self.base / 'flashcards' / 'example.json'
+        self.deck.write_text(json.dumps({'title': 'Example', 'cards': [
+            {'front': 'What does RSVP mean?', 'back': 'Rapid serial visual presentation.'},
+            {'front': 'A long prompt ' * 40, 'back': 'A very long answer ' * 30}]}))
+        (self.base / 'data' / 'stats.json').write_text(json.dumps({
+            'total_words_read': 123456789, 'total_seconds_read': 987654321,
+            'flashcards_reviewed': 1234567}))
+        self.patches = [patch.object(app, 'ROOT', self.base), patch.object(app, 'TOP_LEVEL_MENU_ITEMS', (
+            ('Books', self.base/'books'), ('Flashcards', self.base/'flashcards'), ('Stats', None), ('Settings', None)))]
+        for field, name in [('PROGRESS_FILE','progress.json'), ('SETTINGS_FILE','settings.json'),
+                            ('STATS_FILE','stats.json'), ('FLASHCARD_SESSIONS_FILE','flashcard_sessions.json')]:
+            self.patches.append(patch.object(bm, field, self.base/'data'/name))
+        self.patches.append(patch.object(bm, 'DATA_DIR', self.base/'data'))
+        for p in self.patches:
+            p.start()
+        bm.save_progress(self.book.name, 38, 350, 'Classic')
+        self.root = tk.Tk()
+        self.ui = app.TempoApp(self.root)
+        self.root.update()
+        self.errors = []
+        self.root.report_callback_exception = lambda kind, error, tb: self.errors.append(error)
+
+    def tearDown(self):
+        self.ui.cancel_sleep_timer()
+        if self.ui.read_job:
+            self.root.after_cancel(self.ui.read_job)
+        self.root.destroy()
+        for p in reversed(self.patches):
+            p.stop()
+        self.temp.cleanup()
+
+    def check_page(self):
+        self.root.update()
+        self.assertEqual(self.errors, [])
+        canvases = self.ui.content.winfo_children()
+        self.assertEqual(len(canvases), 1)
+        canvas = canvases[0]
+        if self.ui.screen == 'read':
+            self.assertTrue(self.ui.status.winfo_ismapped(), 'Reader footer must be visible')
+            self.assertGreaterEqual(self.ui.status.winfo_height(), 10)
+            self.assertGreater(self.ui.content.winfo_height(), 60)
+        if isinstance(canvas, Surface):
+            for item in canvas.find_all():
+                box = canvas.bbox(item)
+                if canvas.type(item) == 'text' and box:
+                    self.assertGreaterEqual(box[0], -2, canvas.itemcget(item,'text'))
+                    self.assertGreaterEqual(box[1], -2, canvas.itemcget(item,'text'))
+                    self.assertLessEqual(box[2], canvas.winfo_width() + 2, canvas.itemcget(item,'text'))
+                    self.assertLessEqual(box[3], canvas.winfo_height() + 2, canvas.itemcget(item,'text'))
+        return canvas
+
+    def test_pages_fit_all_themes_at_native_and_double_size(self):
+        for geometry in ('428x142', '856x284'):
+            self.root.geometry(geometry)
+            for theme in range(len(app.THEMES)):
+                self.ui.theme_index = theme
+                self.ui.show_menu()
+                self.check_page()
+                self.ui.open_menu_folder(self.base/'books')
+                self.check_page()
+                self.ui.move_menu(2)
+                self.check_page()
+                self.ui.open_menu_folder(self.base/'flashcards')
+                self.check_page()
+                self.ui.show_chapters(self.book)
+                self.check_page()
+                self.ui.show_settings()
+                for index in range(len(app.SETTING_SPECS) + 1):
+                    self.ui.settings_index = index
+                    self.ui.render_settings()
+                    self.check_page()
+                self.ui.show_stats()
+                self.check_page()
+                self.ui.show_deck_actions(self.deck)
+                self.check_page()
+                self.ui.deck_action_index = 1
+                self.ui.select_deck_action()
+                self.check_page()
+                self.ui.start_cards(self.deck)
+                self.check_page()
+                self.ui.card_flipped = True
+                self.ui.render_card()
+                self.check_page()
+                self.ui.card_index = 1
+                self.ui.render_card()
+                self.check_page()
+                self.ui.cards = []
+                self.ui.render_card()
+                self.check_page()
+                self.ui.start_book(self.book)
+                self.ui.theme_index = theme
+                self.ui.render_reading()
+                self.check_page()
+                self.ui.scrolling_preview = True
+                self.ui.render_reading()
+                self.check_page()
+                self.ui.scrolling_preview = False
+
+    def test_controls_and_save_behavior(self):
+        self.ui.open_menu_folder(self.base/'books')
+        self.ui.menu_index = 1
+        previous = self.ui.book_sort_mode
+        self.ui.select_menu()
+        self.assertNotEqual(self.ui.book_sort_mode, previous)
+        self.ui.show_settings()
+        self.ui.settings_index = 2
+        self.ui.select_setting()
+        self.assertEqual(bm.load_settings()['default_wpm'], self.ui.settings['default_wpm'])
+        self.ui.show_chapters(self.book)
+        self.ui.chapter_index = 2
+        self.ui.select_chapter()
+        self.assertEqual(self.ui.reader.position, self.ui.chapter_items[2][0])
+        self.ui.pause_reading()
+        self.assertEqual(bm.load_progress(self.book.name)[0], self.ui.reader.position)
+        self.ui.start_cards(self.deck)
+        self.ui.tap('center')
+        self.assertTrue(self.ui.card_flipped)
+        self.ui.tap('right')
+        self.assertEqual(len(self.ui.cards), 1)
+        self.ui.show_deck_actions(self.deck)
+        self.ui.deck_action_index = 1
+        self.ui.select_deck_action()
+        self.assertEqual(self.ui.screen, 'deck_reset_confirm')
+        self.ui.deck_action_index = 0
+        self.ui.select_deck_reset_confirmation()
+        self.assertEqual(len(bm.load_flashcard_session(self.deck, [])[0]), 1)
+
+    def test_long_reader_words_fit_and_orp_is_highlighted(self):
+        self.ui.start_book(self.book)
+        self.ui.reader.words = ['pneumonoultramicroscopicsilicovolcanoconiosis']
+        self.ui.reader.position = 0
+        self.ui.theme_index = 4
+        self.ui.render_reading()
+        canvas = self.check_page()
+        accents = [i for i in canvas.find_all() if canvas.type(i) == 'text'
+                   and canvas.itemcget(i,'fill') == app.THEMES[4]['accent']]
+        self.assertEqual(len(accents), 1)
+        word = self.ui.reader.words[0]
+        self.assertEqual(canvas.itemcget(accents[0],'text'), word[self.ui.orp_index(word)])
+
+
+if __name__ == '__main__':
+    unittest.main()
