@@ -195,10 +195,17 @@ def reset_flashcard_session(filename):
         json.dump(data, file, indent=2)
 
 
-def save_progress(book, position, wpm, theme):
+def save_progress(book, position, wpm, theme, *, started=None, finished=None):
     DATA_DIR.mkdir(exist_ok=True)
     data = read_json(PROGRESS_FILE) if PROGRESS_FILE.exists() else {}
-    data[book] = {"position": position, "wpm": wpm, "theme": theme, "last_read": time.time()}
+    previous = data.get(book, {})
+    if started is None:
+        started = previous.get("started", previous.get("position", 0) > 0) or position > 0
+    if finished is None:
+        finished = previous.get("finished", False)
+    data[book] = {**previous, "position": position, "wpm": wpm, "theme": theme,
+                  "last_read": time.time(), "started": bool(started or finished),
+                  "finished": bool(finished)}
     with open(PROGRESS_FILE, "w", encoding="utf-8") as file:
         json.dump(data, file, indent=2)
 
@@ -215,6 +222,18 @@ def load_last_read(book):
         return 0
     entry = read_json(PROGRESS_FILE).get(book, {})
     return entry.get("last_read", 0)
+
+
+def load_book_status(book):
+    """Support legacy position-only saves without guessing that a book ended."""
+    if not PROGRESS_FILE.exists():
+        return "unread"
+    entry = read_json(PROGRESS_FILE).get(book, {})
+    if entry.get("finished", False):
+        return "finished"
+    if entry.get("started", entry.get("position", 0) > 0):
+        return "in_progress"
+    return "unread"
 
 
 def load_settings():

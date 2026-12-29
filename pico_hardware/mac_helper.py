@@ -27,7 +27,14 @@ class SerialConnection:
         termios.tcsetattr(self.fd, termios.TCSANOW, attrs)
 
     def send(self, message):
-        self.write((json.dumps(message, ensure_ascii=True) + '\n').encode())
+        if 'key' in message:
+            message = dict(message, at_ms=int(time.monotonic() * 1000))
+        payload = (json.dumps(message, ensure_ascii=True) + '\n').encode()
+        # MicroPython's console RX buffer is small; pace long JSON replies.
+        for start in range(0, len(payload), 64):
+            self.write(payload[start:start + 64])
+            if start + 64 < len(payload):
+                time.sleep(.003)
 
     def write(self, payload):
         data = memoryview(payload)

@@ -2,3 +2,5 @@ __pycache__/
 data/
 device_backups/
 books/
+migration_backups/
+device/fonts/

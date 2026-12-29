@@ -1,0 +1,11 @@
+{
+  "source": "pico/",
+  "source_sha256": {
+    "main.py": "c9f95330d187057ae991a02a2aececd4528118d4053c43cad3239374345c40d3",
+    "ui.py": "1d89347b67558497e4f68c3d9daebdda5deb1dd01a5f7519296a2b70f3a11930",
+    "bookmanager.py": "49820ed56ec6fa5aa1b08bde24698e2f455408fe5a1eb4189a91f1d1222fbeae",
+    "reader.py": "dbca5d8e5d725f2b58c4850355fd33c44b558780ff09ece996608b188b9fb7e7"
+  },
+  "protocol": 2,
+  "data_backup": "/Users/ryanslingerland/Documents/Brock/Github/tempo/pico_hardware/migration_backups/20261229-133220"
+}

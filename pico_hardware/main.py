@@ -15,6 +15,7 @@ from bookmanager import (
     load_flashcard_session,
     load_flashcard_metrics,
     load_last_read,
+    load_book_status,
     load_progress,
     load_settings,
     load_stats,
@@ -27,6 +28,7 @@ from bookmanager import (
     save_stats,
 )
 from reader import RSVPReader
+from ui import Surface, UI_FONT, blend, rounded_rectangle
 
 
 ROOT = Path(__file__).parent
@@ -35,6 +37,7 @@ TOP_LEVEL_MENU_ITEMS = (
     ("Flashcards", ROOT / "flashcards"),
     ("Stats", None),
     ("Settings", None),
+    ("Help", None),
 )
 # Sentinel used as the "path" of the sort-order row in a book listing — not
 # a real Path, so every place that unpacks (name, path) from menu_items must
@@ -44,7 +47,10 @@ BOOK_SORT_LABELS = {
     "author": "Sort: Author A-Z",
     "title": "Sort: Title A-Z",
     "recent": "Sort: Recently Read",
+    "in_progress": "Sort: In progress first",
+    "finished": "Sort: Finished first",
 }
+BOOK_STATUS_LABELS = {"unread": "Unread", "in_progress": "In progress", "finished": "Finished"}
 HOLD_MS = 500
 REPEAT_MS = 200
 SEEK_INITIAL_REPEAT_MS = 350
@@ -59,6 +65,13 @@ THEMES = (
     {"name": "ORP", "bg": "#f7f7f7", "fg": "#202020", "accent": "#d62f2f", "single_word": True, "orp": True},
     {"name": "ORP Night", "bg": "#000000", "fg": "#ffffff", "accent": "#ff4b4b", "single_word": True, "orp": True},
 )
+
+# The interface has its own fixed palette. Reader theme changes must never
+# recolor Home, libraries, settings, stats, chapter lists or flashcards.
+INTERFACE_THEME = {"name": "Cream", "bg": "#f7f4ed", "fg": "#202020", "accent": "#c02a2a"}
+
+MENU_FONT_SIZES = (10, 12, 14, 16)
+READING_FONT_SIZES = (18, 22, 26, 30, 34, 38, 42)
 
 SETTING_SPECS = (
     {
@@ -75,7 +88,7 @@ SETTING_SPECS = (
     },
     {
         "key": "default_theme",
-        "label": "Default theme",
+        "label": "Default reading theme",
         "options": tuple(theme["name"] for theme in THEMES),
         "format": lambda value: value,
     },
@@ -86,17 +99,62 @@ SETTING_SPECS = (
         "format": lambda value: "Off" if value == 0 else f"{value} min",
     },
     {
-        "key": "font_family",
-        "label": "Font",
-        "options": ("Courier", "Helvetica", "Georgia", "Menlo"),
-        "format": lambda value: value,
-    },
-    {
         "key": "progress_display",
         "label": "Progress shown as",
         "options": ("words", "percent"),
         "format": lambda value: "Words" if value == "words" else "Percent",
     },
+    {
+        "key": "show_book_title",
+        "label": "Show book title while reading",
+        "options": (False, True),
+        "format": lambda value: "On" if value else "Off",
+    },
+    {
+        "key": "menu_font_size",
+        "label": "Menu font size",
+        "options": MENU_FONT_SIZES,
+        "default": 12,
+        "format": lambda value: f"{value} px",
+    },
+    {
+        "key": "font_family",
+        "label": "Reading font face",
+        "options": ("Helvetica", "Courier", "Georgia", "Menlo"),
+        "format": lambda value: value,
+    },
+    {
+        "key": "reading_font_size",
+        "label": "Reading font size",
+        "options": READING_FONT_SIZES,
+        "default": 26,
+        "format": lambda value: f"{value} px",
+    },
+)
+
+
+HELP_PAGES = (
+    ("Menu", (
+        ("Left / Right", "Move Selection"),
+        ("Center", "Open or Select"),
+        ("Double Center", "Book chapters / deck actions"),
+        ("Hold Center", "Quit from a menu"),
+    )),
+    ("Reading", (
+        ("Center", "Pause / Continue"),
+    )),
+    ("Paused", (
+        ("Left / Right", "Increase / decrease wpm"),
+        ("Center", "Continue"),
+        ("Double Center", "Change reading theme"),
+        ("Hold Center", "Back to menu"),
+    )),
+    ("Flashcards", (
+        ("Left", "Mark card as known"),
+        ("Right", "Keep card in pile"),
+        ("Center", "Flip card / show answer"),
+        ("Hold Center", "back to menu"),
+    )),
 )
 
 
@@ -116,6 +174,8 @@ class TempoApp:
         self.settings = load_settings()
         self.settings_index = 0
         self.book_sort_mode = self.settings.get("book_sort_mode", "recent")
+        if self.book_sort_mode not in BOOK_SORT_LABELS:
+            self.book_sort_mode = "recent"
         self.screen = "menu"
         self.menu_items = []
         self.menu_index = 0
@@ -124,6 +184,8 @@ class TempoApp:
         self.book_path = None
         self.book_title = None
         self.book_author = None
+        self.book_started = False
+        self.book_finished = False
         self.chapters = []
         self.chapter_titles_by_position = {}
         self.chapter_book_path = None
@@ -149,9 +211,9 @@ class TempoApp:
         self.pending_center_tap = None
         self.scrolling_preview = False
 
-        self.title_label = tk.Label(root, font=("Helvetica", 16, "bold"))
+        self.title_label = tk.Label(root, font=(UI_FONT, -15, "bold"))
         self.content = tk.Frame(root)
-        self.status = tk.Label(root, font=("Helvetica", 12))
+        self.status = tk.Label(root, font=(UI_FONT, -9), anchor="w", padx=16, pady=0)
         self.controls = tk.Frame(root)
         self.set_chrome_visible(title=True, status=True)
 
@@ -177,9 +239,9 @@ class TempoApp:
             widget.pack_forget()
         if title:
             self.title_label.pack(pady=(20, 4))
-        self.content.pack(expand=True, fill="both", padx=30)
+        self.content.pack(expand=True, fill="both", padx=0)
         if status:
-            self.status.pack(pady=6)
+            self.status.pack(fill="x", pady=(0, 6))
         # The desktop prototype is keyboard-driven until physical buttons are
         # connected. Do not reserve screen space for an empty button frame.
         if getattr(self, "buttons", {}):
@@ -213,6 +275,10 @@ class TempoApp:
         self.release(button)
 
     def press(self, button):
+        # Ignore gestures that begin on a side button while words are running.
+        # They must not become speed/seek actions if Center pauses mid-gesture.
+        if self.screen == "read" and self.reader.running and button != "center":
+            return
         if self.held[button]:
             return
 
@@ -264,6 +330,15 @@ class TempoApp:
                 self.menu_center_tap()
             else:
                 self.select_menu()
+        elif self.screen == "help":
+            if button in ("left", "right"):
+                self.help_index = (self.help_index + (-1 if button == "left" else 1)) % len(HELP_PAGES)
+                self.render_help()
+            else:
+                self.leave_help()
+        elif self.screen == "finished":
+            if button == "center":
+                self.back_to_library()
         elif self.screen == "chapters":
             if button == "left":
                 self.move_chapters(-1)
@@ -297,11 +372,7 @@ class TempoApp:
             self.render_menu()
         elif self.screen == "read":
             if self.reader.running:
-                if button == "left":
-                    self.reader.decrease_speed()
-                elif button == "right":
-                    self.reader.increase_speed()
-                else:
+                if button == "center":
                     self.pause_reading()
             else:
                 if button == "left":
@@ -313,9 +384,9 @@ class TempoApp:
                 self.render_reading()
         elif self.screen == "cards":
             if button == "left":
-                self.next_card(known=False)
-            elif button == "right":
                 self.next_card(known=True)
+            elif button == "right":
+                self.next_card(known=False)
             else:
                 self.card_flipped = not self.card_flipped
                 self.render_card()
@@ -324,8 +395,15 @@ class TempoApp:
         if button == "center" and self.pending_center_tap:
             self.root.after_cancel(self.pending_center_tap)
             self.pending_center_tap = None
+        if self.screen == "finished":
+            if button == "center":
+                self.back_to_library()
+            return
         if self.screen == "menu" and button == "center":
             self.root.destroy()
+            return
+        if self.screen == "help" and button == "center":
+            self.leave_help()
             return
         if self.screen == "chapters" and button == "center":
             self.screen = "menu"
@@ -377,102 +455,226 @@ class TempoApp:
         self.stop_reading()
         self.screen = "menu"
         self.menu_path = None
-        self.menu_items = TOP_LEVEL_MENU_ITEMS
+        self.prepare_home_menu()
         self.menu_index = 0
         self.render_menu()
 
-    def render_scrolling_list(self, count, selected_index, label_for):
-        """Render a vertically-centered, auto-scrolling window of labels —
-        shared by the book/flashcard menu and the chapter-jump list, since
-        both need the same "show what fits, scroll to keep selection
-        visible" behavior on this tiny, fixed-size screen. Returns the
-        Label for the selected row so the caller can highlight it — that
-        has to happen after apply_theme(), which would otherwise overwrite
-        any color set here.
-        """
-        menu_font = ("Helvetica", 18)
-        row_pady = 2
-        self.root.update_idletasks()
-        available_height = self.content.winfo_height()
-        if available_height <= 1:
-            available_height = 110
-        row_height = tkfont.Font(font=menu_font).metrics("linespace") + 2 * row_pady
-        visible_count = max(1, available_height // row_height)
+    def prepare_home_menu(self):
+        """Find the latest saved book once per home visit, not every redraw."""
+        self.resume_book = None
+        candidates = []
+        for path in sorted((ROOT / "books").rglob("*.txt")):
+            try:
+                if load_book_status(path.name) != "in_progress":
+                    continue
+                last_read = load_last_read(path.name)
+                if isinstance(last_read, (int, float)) and last_read > 0:
+                    candidates.append((last_read, path))
+            except (OSError, ValueError, TypeError):
+                continue
+        for _last_read, path in sorted(candidates, key=lambda entry: entry[0], reverse=True):
+            try:
+                title, _author = peek_book_meta(path)
+                total = book_word_count(path)
+                if not total:
+                    continue
+                position, wpm, _theme = load_progress(path.name)
+                position = max(0, min(int(position), total - 1))
+                self.resume_book = {
+                    "path": path, "title": title,
+                    "fraction": position / total, "wpm": int(wpm),
+                }
+                break
+            except (OSError, ValueError, TypeError):
+                continue
+        hero = ("Continue reading", self.resume_book["path"]) if self.resume_book else ("Browse books", ROOT / "books")
+        self.menu_items = (hero,) + TOP_LEVEL_MENU_ITEMS
 
-        if count <= visible_count:
-            start = 0
+    @staticmethod
+    def blend_color(foreground, background, amount):
+        return blend(foreground, background, amount)
+
+    def menu_font_scale(self):
+        size = self.settings.get('menu_font_size', 12)
+        return (size if size in MENU_FONT_SIZES else 12) / 12
+
+    def render_home_menu(self):
+        self.apply_theme()
+        canvas = tk.Canvas(self.content, highlightthickness=0, bd=0,
+                           bg=self.active_theme()["bg"])
+        canvas.pack(fill="both", expand=True)
+        self.home_canvas = canvas
+        canvas.bind("<Configure>", lambda _event: self.draw_home_menu(canvas))
+        self.draw_home_menu(canvas)
+
+    def draw_home_menu(self, canvas):
+        """Draw the Resume first layout at its native 428 by 142 proportions."""
+        canvas.delete("all")
+        width, height = canvas.winfo_width(), canvas.winfo_height()
+        if width <= 1 or height <= 1:
+            return  # Configure will redraw once the canvas has its real size.
+        scale = min(width / 428, height / 142)
+        ox = (width - 428 * scale) / 2
+        # Fill the window with a centered 122px menu group and 10px margins.
+        oy = (height - 122 * scale) / 2 - 10 * scale
+        text_scale = self.menu_font_scale()
+        theme = self.active_theme()
+        paper, ink = theme["bg"], theme["fg"]
+        soft = self.blend_color(ink, paper, 0.07)
+        canvas.configure(bg=paper)
+
+        def text(x, y, value, size, color=ink, anchor="w", weight="normal", tag=()):
+            return canvas.create_text(ox + x * scale, oy + y * scale,
+                text=value, anchor=anchor, fill=color,
+                font=(UI_FONT, -max(1, round(size * scale * text_scale)), weight), tags=tag)
+
+        def panel(x, y, w, h, color, radius=5, tag=()):
+            rounded_rectangle(canvas, ox + x * scale, oy + y * scale,
+                              w * scale, h * scale, color, radius * scale, tag)
+
+        active = self.menu_index == 0
+        hero_bg, hero_fg = (ink, paper) if active else (soft, ink)
+        hero_muted = self.blend_color(hero_fg, hero_bg, 0.76)
+        panel(8, 10, 258, 122, hero_bg, radius=6, tag="home-0")
+        text(22, 28, "CONTINUE READING" if self.resume_book else "YOUR NEXT GOOD READ",
+             9, hero_muted, tag="home-0")
+        title = self.resume_book["title"] if self.resume_book else "Ready when you are."
+        title_size = 20
+        while title_size > 1:
+            title_font = tkfont.Font(family=UI_FONT, size=-max(1, round(title_size * scale * text_scale)))
+            title_lines = self.wrap_flashcard_text(title, title_font, 232 * scale)
+            if min(2, len(title_lines)) * title_font.metrics('linespace') <= 52 * scale:
+                break
+            title_size -= 1
+        if len(title_lines) > 2:
+            last = title_lines[1]
+            while last and title_font.measure(last + "…") > 232 * scale:
+                last = last[:-1]
+            title_lines = [title_lines[0], last + "…"]
+        text(22, 40, "\n".join(title_lines), title_size, hero_fg, anchor="nw", tag="home-0")
+        if self.resume_book:
+            meta = f'{self.resume_book["fraction"]:.0%} complete · {self.resume_book["wpm"]} WPM'
+            action = "Continue →"
         else:
-            start = min(max(0, selected_index - visible_count // 2), count - visible_count)
+            meta, action = "Choose a book from your library", "Browse books →"
+        text(22, 102, meta, 11, hero_muted, tag="home-0")
+        text(251, 121, action, 11, hero_fg, anchor="e", tag="home-0")
+        if self.resume_book:
+            panel(22, 120, 104, 2, self.blend_color(hero_fg, hero_bg, 0.22), radius=1, tag="home-0")
+            fraction = self.resume_book["fraction"]
+            if fraction > 0:
+                panel(22, 120, max(2, 104 * fraction), 2, hero_fg, radius=1, tag="home-0")
+        row_gap = 3
+        row_height = (122 - row_gap * (len(TOP_LEVEL_MENU_ITEMS) - 1)) / len(TOP_LEVEL_MENU_ITEMS)
+        nav_size = 15
+        while nav_size > 1:
+            nav_font = tkfont.Font(family=UI_FONT, size=-max(1, round(nav_size * scale * text_scale)))
+            if nav_font.metrics('linespace') <= (row_height - 2) * scale:
+                break
+            nav_size -= 1
+        for index, (label, _path) in enumerate(TOP_LEVEL_MENU_ITEMS, start=1):
+            y = 10 + (index - 1) * (row_height + row_gap)
+            selected = self.menu_index == index
+            tag = f"home-{index}"
+            panel(276, y, 144, row_height, ink if selected else paper, radius=4, tag=tag)
+            text(288, y + row_height / 2, label, nav_size, paper if selected else ink, tag=tag)
+            if selected:
+                text(408, y + row_height / 2, "›", nav_size, paper, anchor="e", tag=tag)
+        for index in range(len(self.menu_items)):
+            canvas.tag_bind(f"home-{index}", "<Button-1>",
+                            lambda _event, selected=index: self.activate_home_item(selected))
 
-        selected_label = None
-        for offset in range(min(visible_count, count - start)):
-            index = start + offset
-            prefix = "› " if index == selected_index else "  "
-            label = tk.Label(self.content, text=prefix + label_for(index), anchor="w", font=menu_font)
-            label.pack(fill="x", pady=row_pady)
-            if index == selected_index:
-                selected_label = label
-        return selected_label
+    def activate_home_item(self, index):
+        if self.pending_center_tap:
+            self.root.after_cancel(self.pending_center_tap)
+            self.pending_center_tap = None
+        self.menu_index = index
+        self.select_menu()
 
-    def render_menu(self):
+    def render_list_page(self, title, rows, selected, index_attr, on_select, summary=None):
+        """One shared list layout for libraries, chapters, settings and actions."""
         self.clear_content()
         self.set_chrome_visible(title=False, status=False)
-        is_book_listing = self.menu_path is not None and self.menu_path.is_relative_to(ROOT / "books")
-        if is_book_listing:
-            self.render_book_list()
+        self.apply_theme()
+        count = len(rows)
+        visible = 3 if summary else 4
+        start = min(max(0, selected - visible // 2), max(0, count - visible))
+        def draw(surface):
+            surface.header(title, f"{selected + 1} / {count}" if count else "")
+            if summary:
+                surface.text(16, 39, summary, 10, 'muted', width=396)
+            top = 53 if summary else 34
+            for offset, index in enumerate(range(start, min(count, start + visible))):
+                row = rows[index]
+                y = top + offset * 23
+                active = index == selected
+                tag = f'row-{index}'
+                surface.panel(12, y, 404, 22, 'ink' if active else 'paper', radius=4, tag=tag)
+                color = 'paper' if active else 'ink'
+                detail_color = 'paper' if active else 'muted'
+                label_width = 228 if 'status' in row else 298 if 'progress' in row else 245 if row.get('detail') else 365
+                if row.get('scroll_name'):
+                    surface.scrolling_text(24, y + 11, row['label'], label_width, active, tag,
+                        lambda i=index: self.activate_list_row(i, index_attr, on_select))
+                else:
+                    surface.text(24, y + 11, row['label'], 12, color, width=label_width, tag=tag)
+                if 'progress' in row:
+                    if 'status' in row:
+                        surface.text(322, y + 11, row['status'], 9, detail_color,
+                                     anchor='e', width=62, tag=(tag, 'book-status'))
+                    surface.progress(339, y + 10, 52, row['progress'], color,
+                                     blend(surface.color(color), surface.color('ink' if active else 'paper'), .2), tag=tag)
+                elif row.get('detail'):
+                    surface.text(391, y + 11, row['detail'], 11, detail_color,
+                                 anchor='e', width=112, tag=tag)
+                if active:
+                    surface.text(405, y + 11, '›', 13, color, anchor='e', tag=tag)
+                surface.bind_action(tag, lambda i=index: self.activate_list_row(i, index_attr, on_select))
+            if not count:
+                surface.text(24, 75, 'Nothing here yet.', 14, 'muted')
+        self.page_surface = Surface(self.content, self.active_theme(), draw, text_scale=self.menu_font_scale())
+
+    def activate_list_row(self, index, index_attr, on_select):
+        if self.pending_center_tap:
+            self.root.after_cancel(self.pending_center_tap)
+            self.pending_center_tap = None
+        setattr(self, index_attr, index)
+        on_select()
+
+    def render_menu(self):
+        if self.menu_path is None:
+            self.clear_content()
+            self.set_chrome_visible(title=False, status=False)
+            self.render_home_menu()
         else:
-            selected = self.render_scrolling_list(
-                len(self.menu_items), self.menu_index, lambda i: self.menu_items[i][0]
-            )
-            self.apply_theme()
-            if selected:
-                selected.config(fg="red")
+            self.render_book_list()
 
     def render_book_list(self):
-        menu_font = ("Helvetica", 18)
-        row_pady = 2
-        self.root.update_idletasks()
-        available_height = self.content.winfo_height()
-        if available_height <= 1:
-            available_height = 110
-        row_height = tkfont.Font(font=menu_font).metrics("linespace") + 2 * row_pady
-        visible_count = max(1, available_height // row_height)
-
-        count = len(self.menu_items)
-        if count <= visible_count:
-            start = 0
-        else:
-            start = min(max(0, self.menu_index - visible_count // 2), count - visible_count)
-
-        theme = THEMES[self.theme_index]
-        selected_label = None
-        bar_width, bar_height = 46, 8
-        for offset in range(min(visible_count, count - start)):
-            index = start + offset
-            name, path = self.menu_items[index]
-            prefix = "› " if index == self.menu_index else "  "
-
-            row = tk.Frame(self.content)
-            row.pack(fill="x", pady=row_pady)
-            label = tk.Label(row, text=prefix + name, anchor="w", font=menu_font)
-            label.pack(side="left", fill="x", expand=True)
-            if index == self.menu_index:
-                selected_label = label
-
-            if isinstance(path, Path) and not path.is_dir():
-                canvas = tk.Canvas(row, width=bar_width, height=bar_height, highlightthickness=0, bd=0)
-                canvas.pack(side="right", padx=(8, 4))
-                self.draw_pill(canvas, 0, 0, bar_width, bar_height, "#8a8a8a")
-                fraction = self.book_progress_fraction(path)
-                if fraction > 0:
-                    fill_width = max(bar_height, bar_width * fraction)
-                    self.draw_pill(canvas, 0, 0, fill_width, bar_height, theme["accent"])
-
-        self.apply_theme()
-        if selected_label:
-            selected_label.config(fg="red")
+        is_books = self.menu_path.is_relative_to(ROOT / 'books')
+        base = ROOT / ('books' if is_books else 'flashcards')
+        title = ('Books' if is_books else 'Flashcards') if self.menu_path == base else self.menu_path.name.replace('_', ' ')
+        rows = []
+        for name, path in self.menu_items:
+            row = {'label': name.removeprefix('📁 ')}
+            if name == '← Back':
+                row['label'] = 'Back'
+                row['detail'] = '←'
+            elif path == SORT_TOGGLE_PATH:
+                row['label'] = 'Sort by'
+                row['detail'] = BOOK_SORT_LABELS[self.book_sort_mode].removeprefix('Sort: ')
+            elif isinstance(path, Path) and path.is_dir():
+                row['detail'] = 'Folder'
+            elif is_books and isinstance(path, Path):
+                row['progress'] = self.book_progress_fraction(path)
+                row['status'] = BOOK_STATUS_LABELS[load_book_status(path.name)]
+                row['scroll_name'] = True
+            rows.append(row)
+        self.render_list_page(title, rows, self.menu_index, 'menu_index', self.select_menu)
 
     def move_menu(self, amount):
+        if self.pending_center_tap:
+            self.root.after_cancel(self.pending_center_tap)
+            self.pending_center_tap = None
         self.menu_index = (self.menu_index + amount) % len(self.menu_items)
         self.render_menu()
 
@@ -480,14 +682,16 @@ class TempoApp:
         name, path = self.menu_items[self.menu_index]
         if name == "← Back":
             if self.menu_path in (ROOT / "books", ROOT / "flashcards"):
-                self.menu_path = None
-                self.menu_items = TOP_LEVEL_MENU_ITEMS
+                self.show_menu()
+                return
             else:
                 self.open_menu_folder(path)
             self.menu_index = 0
             self.render_menu()
         elif path == SORT_TOGGLE_PATH:
             self.cycle_book_sort()
+        elif name == "Help":
+            self.show_help()
         elif name == "Settings":
             self.show_settings()
         elif name == "Stats":
@@ -554,14 +758,11 @@ class TempoApp:
         self.render_chapters()
 
     def render_chapters(self):
-        self.clear_content()
-        self.set_chrome_visible(title=False, status=False)
-        selected = self.render_scrolling_list(
-            len(self.chapter_items), self.chapter_index, lambda i: self.chapter_items[i][1]
-        )
-        self.apply_theme()
-        if selected:
-            selected.config(fg="red")
+        rows = [{'label': title if position is not None else 'Back',
+                 'detail': f'Word {position + 1:,}' if position is not None else '←'}
+                for position, title in self.chapter_items]
+        self.render_list_page('Chapters', rows, self.chapter_index,
+                              'chapter_index', self.select_chapter)
 
     def move_chapters(self, amount):
         self.chapter_index = (self.chapter_index + amount) % len(self.chapter_items)
@@ -587,26 +788,18 @@ class TempoApp:
         self.render_deck_actions("Deck actions")
 
     def render_deck_actions(self, heading):
-        self.clear_content()
-        self.set_chrome_visible(title=False, status=False)
-        tk.Label(self.content, text=heading, font=("Helvetica", 15, "bold")).pack(pady=(2, 8))
-        if self.screen == "deck_actions":
+        if self.screen == 'deck_actions':
             deck_cards, _title = load_cards(self.deck_action_path)
             metrics = load_flashcard_metrics(self.deck_action_path, default_total=len(deck_cards))
-            success_rate = metrics["mastered"] * 100 // metrics["total"] if metrics["total"] else 0
-            tk.Label(
-                self.content,
-                text=(
-                    f"Mastered: {metrics['mastered']}/{metrics['total']}"
-                    f"  •  Left: {metrics['remaining']}  •  {success_rate}%"
-                ),
-                font=("Helvetica", 10),
-            ).pack(pady=(0, 3))
-        rows = self.deck_action_rows()
-        selected = self.render_scrolling_list(len(rows), self.deck_action_index, lambda i: rows[i])
-        self.apply_theme()
-        if selected:
-            selected.config(fg="red")
+            rate = metrics['mastered'] * 100 // metrics['total'] if metrics['total'] else 0
+            summary = f"{metrics['mastered']} mastered · {metrics['remaining']} remaining · {rate}% complete"
+            on_select = self.select_deck_action
+        else:
+            summary = "Reset this deck's saved progress and start again?"
+            on_select = self.select_deck_reset_confirmation
+        rows = [{'label': label.removeprefix('← ')} for label in self.deck_action_rows()]
+        self.render_list_page(heading, rows, self.deck_action_index, 'deck_action_index',
+                              on_select, summary=summary)
 
     def move_deck_actions(self, amount):
         self.deck_action_index = (self.deck_action_index + amount) % len(self.deck_action_rows())
@@ -634,27 +827,52 @@ class TempoApp:
             self.screen = "deck_actions"
             self.render_deck_actions("Deck actions")
 
+    def show_help(self):
+        self.screen = 'help'
+        self.help_index = 0
+        self.render_help()
+
+    def leave_help(self):
+        self.screen = 'menu'
+        self.render_menu()
+
+    def render_help(self):
+        self.clear_content()
+        self.set_chrome_visible(title=False, status=False)
+        self.apply_theme()
+        rows = HELP_PAGES[self.help_index][1]
+        def draw(surface):
+            gap = 6
+            tab_width = (404 - gap * (len(HELP_PAGES) - 1)) / len(HELP_PAGES)
+            for index, (label, _rows) in enumerate(HELP_PAGES):
+                x = 12 + index * (tab_width + gap)
+                selected = index == self.help_index
+                tag = f'help-tab-{index}'
+                surface.panel(x, 8, tab_width, 22, 'ink' if selected else 'paper',
+                              radius=4, tag=tag)
+                surface.text(x + tab_width / 2, 19, label, 12,
+                             'paper' if selected else 'muted', anchor='center',
+                             width=tab_width - 12, tag=tag)
+                surface.bind_action(tag, lambda i=index: self.activate_list_row(i, 'help_index', self.render_help))
+            for index, (key, action) in enumerate(rows):
+                y = 34 + index * 23
+                surface.panel(12, y, 404, 22, radius=4)
+                surface.text(24, y + 11, key, 12, width=145)
+                surface.text(404, y + 11, action, 11, 'muted', anchor='e', width=228)
+        self.page_surface = Surface(self.content, self.active_theme(), draw, text_scale=self.menu_font_scale())
+
     def show_settings(self):
         self.settings_index = 0
         self.screen = "settings"
         self.render_settings()
 
-    def settings_row_label(self, index):
-        if index == 0:
-            return "← Back"
-        spec = SETTING_SPECS[index - 1]
-        value = self.settings.get(spec["key"], spec["options"][0])
-        return f"{spec['label']}: {spec['format'](value)}"
-
     def render_settings(self):
-        self.clear_content()
-        self.set_chrome_visible(title=False, status=False)
-        selected = self.render_scrolling_list(
-            len(SETTING_SPECS) + 1, self.settings_index, self.settings_row_label
-        )
-        self.apply_theme()
-        if selected:
-            selected.config(fg="red")
+        rows = [{'label': 'Back', 'detail': '←'}]
+        for spec in SETTING_SPECS:
+            value = self.settings.get(spec['key'], spec.get('default', spec['options'][0]))
+            rows.append({'label': spec['label'], 'detail': spec['format'](value)})
+        self.render_list_page('Settings', rows, self.settings_index,
+                              'settings_index', self.select_setting)
 
     def move_settings(self, amount):
         self.settings_index = (self.settings_index + amount) % (len(SETTING_SPECS) + 1)
@@ -667,7 +885,7 @@ class TempoApp:
             return
         spec = SETTING_SPECS[self.settings_index - 1]
         options = spec["options"]
-        current = self.settings.get(spec["key"], options[0])
+        current = self.settings.get(spec["key"], spec.get("default", options[0]))
         current_option_index = options.index(current) if current in options else 0
         self.settings[spec["key"]] = options[(current_option_index + 1) % len(options)]
         save_settings(self.settings)
@@ -680,20 +898,24 @@ class TempoApp:
     def render_stats(self):
         self.clear_content()
         self.set_chrome_visible(title=False, status=False)
-        stats = load_stats()
-        total_words = stats.get("total_words_read", 0) + self.pending_words_read
-        total_hours = (stats.get("total_seconds_read", 0) + self.pending_seconds_read) / 3600
-        cards_reviewed = stats.get("flashcards_reviewed", 0)
-
-        tk.Label(self.content, text="Stats", font=("Helvetica", 15, "bold")).pack(pady=(2, 5))
-        tk.Label(
-            self.content,
-            text=f"Reading: {total_hours:.1f} h  •  {total_words:,} words",
-            font=("Helvetica", 12),
-        ).pack(pady=1)
-        tk.Label(self.content, text=f"Flashcards reviewed: {cards_reviewed:,}", font=("Helvetica", 12)).pack(pady=1)
-        tk.Label(self.content, text="Center: back", font=("Helvetica", 9)).pack(pady=(4, 0))
         self.apply_theme()
+        stats = load_stats()
+        words = stats.get('total_words_read', 0) + self.pending_words_read
+        hours = (stats.get('total_seconds_read', 0) + self.pending_seconds_read) / 3600
+        reviewed = stats.get('flashcards_reviewed', 0)
+        def draw(surface):
+            surface.header('Stats', 'LIFETIME')
+            metrics = ((f'{hours:.1f}', 'READING HOURS'), (f'{words:,}', 'WORDS READ'),
+                       (f'{reviewed:,}', 'CARDS REVIEWED'))
+            for index, (value, label) in enumerate(metrics):
+                x = 12 + index * 138
+                surface.panel(x, 35, 128, 82, radius=6)
+                size = 24
+                while size > 10 and surface.font(size).measure(value) > 104 * surface.scale:
+                    size -= 1
+                surface.text(x + 12, 69, value, size)
+                surface.text(x + 12, 99, label, 8, 'muted')
+        self.page_surface = Surface(self.content, self.active_theme(), draw, text_scale=self.menu_font_scale())
 
     def open_menu_folder(self, path, keep_index=False):
         self.menu_path = path
@@ -717,17 +939,23 @@ class TempoApp:
         books = []
         for entry_path in book_files:
             title, author = peek_book_meta(entry_path)
-            last_read = load_last_read(entry_path.name) if self.book_sort_mode == "recent" else 0
-            books.append((entry_path, title, author, last_read))
+            last_read = load_last_read(entry_path.name)
+            status = load_book_status(entry_path.name)
+            books.append((entry_path, title, author, last_read, status))
 
         if self.book_sort_mode == "recent":
             books.sort(key=lambda book: -book[3])
         elif self.book_sort_mode == "author":
             books.sort(key=lambda book: (book[2] is None, (book[2] or "").lower(), book[1].lower()))
+        elif self.book_sort_mode in ("in_progress", "finished"):
+            statuses = (("in_progress", "unread", "finished") if self.book_sort_mode == "in_progress"
+                        else ("finished", "in_progress", "unread"))
+            books.sort(key=lambda book: (statuses.index(book[4]), -book[3], book[1].lower()))
         else:  # "title"
             books.sort(key=lambda book: book[1].lower())
 
-        return [(title, entry_path) for entry_path, title, _author, _last_read in books]
+        return [(f"{title} - {author}" if author else title, entry_path)
+                for entry_path, title, author, _last_read, _status in books]
 
     def cycle_book_sort(self):
         modes = list(BOOK_SORT_LABELS)
@@ -738,24 +966,26 @@ class TempoApp:
         self.open_menu_folder(self.menu_path, keep_index=True)
 
     def book_progress_fraction(self, path):
+        status = load_book_status(path.name)
+        if status == "finished":
+            return 1
+        if status == "unread":
+            return 0
         position, _wpm, _theme = load_progress(path.name)
         total = book_word_count(path)
-        return position / total if total else 0
-
-    def draw_pill(self, canvas, x0, y0, x1, y1, color):
-        height = y1 - y0
-        radius = height / 2
-        if x1 - x0 < height:
-            x1 = x0 + height
-        canvas.create_oval(x0, y0, x0 + height, y1, fill=color, outline=color)
-        canvas.create_oval(x1 - height, y0, x1, y1, fill=color, outline=color)
-        if x1 - radius > x0 + radius:
-            canvas.create_rectangle(x0 + radius, y0, x1 - radius, y1, fill=color, outline=color)
+        return max(0, min(1, position / total)) if total else 0
 
     def start_book(self, path, start_position=None):
         words, title, author, paragraph_ends, chapters = load_book(path)
         default_wpm = self.settings.get("default_wpm", 300)
         position, wpm, saved_theme = load_progress(path.name, default_wpm=default_wpm)
+        state = load_book_status(path.name)
+        self.book_started = state != "unread"
+        self.book_finished = state == "finished"
+        # Opening a finished book prepares a reread. Keep its Finished badge
+        # until playback actually starts, rather than clearing it on preview.
+        if self.book_finished and start_position is None:
+            position = 0
         if start_position is not None:
             position = start_position
         theme_name = saved_theme or self.settings.get("default_theme", THEMES[0]["name"])
@@ -773,7 +1003,7 @@ class TempoApp:
         self.render_reading()
         self.status.config(
             text=f"Paused  •  {self.reader.wpm} WPM ({self.remaining_time_text()})"
-            f"  •  {self.progress_text()}  •  Center: start"
+            f"  •  {self.progress_text()}"
         )
         self.schedule_sleep_timer()
 
@@ -794,111 +1024,79 @@ class TempoApp:
 
     def render_reading(self):
         self.clear_content()
-        center = self.reader.position
-        row = tk.Frame(self.content)
-        row.pack(expand=True, fill="both")
-        theme = THEMES[self.theme_index]
-        self.root.update_idletasks()
-        row_width = row.winfo_width()
-        if row_width <= 1:
-            row_width = self.content.winfo_width()
-        if row_width <= 1:
-            row_width = 700
-        margin = 24
-        gap = 20
-        font_family = self.settings.get("font_family", "Courier")
-        focus_font = (font_family, 26, "bold")
-        context_font = (font_family, 16, "normal")
-        focus_word = self.reader.words[center]
-        focus_width = tkfont.Font(font=focus_font).measure(focus_word)
-
+        self.set_chrome_visible(title=False, status=True)
+        self.apply_theme()
         if self.scrolling_preview:
-            # Match normal reading's fonts (bold focus word, smaller context
-            # words) instead of a third, different preview-only font size.
-            focus_measure = tkfont.Font(font=focus_font)
-            context_measure = tkfont.Font(font=context_font)
-            space_width = context_measure.measure(" ")
+            self.status.config(text=f'Seeking · {self.progress_text()}')
+        else:
+            state = 'Reading' if self.reader.running else 'Paused'
+            self.status.config(text=f'{state} · {self.reader.wpm} WPM · {self.remaining_time_text()} · {self.progress_text()}')
+        self.page_surface = Surface(self.content, self.active_theme(), self.draw_reading_surface, height=126)
+        self.root.update_idletasks()
 
-            def preview_width(words, focus_offset):
-                widths = [
-                    (focus_measure if i == focus_offset else context_measure).measure(word)
-                    for i, word in enumerate(words)
-                ]
-                return sum(widths) + space_width * (len(words) - 1)
-
-            available_width = row_width - 48
-            preview = [focus_word]
-            preview_start = center
+    def draw_reading_surface(self, surface):
+        if self.settings.get('show_book_title', False) and self.book_title:
+            surface.text(214, 14, self.book_title, 10, 'muted', anchor='center',
+                         width=396, tag='book-title')
+        word_y = surface.design_height / 2
+        theme = self.active_theme()
+        family = self.settings.get('font_family', UI_FONT)
+        center = self.reader.position
+        word = self.reader.words[center]
+        pivot = self.orp_index(word)
+        requested_size = self.settings.get('reading_font_size', 26)
+        size = requested_size if requested_size in READING_FONT_SIZES else 26
+        while size > 1:
+            measure = surface.font(size, family)
+            if theme.get('orp') and not self.scrolling_preview:
+                half = measure.measure(word[pivot]) / 2
+                fits = max(measure.measure(word[:pivot]) + half,
+                           measure.measure(word[pivot + 1:]) + half) <= 196 * surface.scale
+            else:
+                fits = measure.measure(word) <= 396 * surface.scale
+            if fits:
+                break
+            size -= 1
+        measure = surface.font(size, family)
+        width = measure.measure(word) / surface.scale
+        context_size = min(round(size * 14 / 26), size)
+        context_font = surface.font(context_size, family)
+        if self.scrolling_preview:
+            preview = [word]
+            first = center
             for radius in range(4, 0, -1):
                 start = max(0, center - radius)
                 end = min(len(self.reader.words), center + radius + 1)
                 candidate = self.reader.words[start:end]
-                if preview_width(candidate, center - start) <= available_width:
-                    preview = candidate
-                    preview_start = start
+                total = sum((measure if start + i == center else context_font).measure(w)
+                            for i, w in enumerate(candidate)) + context_font.measure(' ') * (len(candidate) - 1)
+                if total <= 396 * surface.scale:
+                    preview, first = candidate, start
                     break
-
-            focus_offset = center - preview_start
-            x = (row_width - preview_width(preview, focus_offset)) / 2
-            highlight_label = None
-            for index, word in enumerate(preview):
-                is_focus = index == focus_offset
-                font = focus_font if is_focus else context_font
-                measure = focus_measure if is_focus else context_measure
-                label = tk.Label(row, text=word, font=font)
-                label.place(x=x, rely=0.5, anchor="w")
-                if is_focus:
-                    highlight_label = label
-                x += measure.measure(word) + space_width
-            self.status.config(text=f"Seeking  •  {self.progress_text()}")
-            self.apply_theme()
-            highlight_label.config(fg=theme["accent"])
+            total = sum((measure if first + i == center else context_font).measure(w)
+                        for i, w in enumerate(preview)) + context_font.measure(' ') * (len(preview) - 1)
+            x = (428 - total / surface.scale) / 2
+            for index, item in enumerate(preview):
+                focused = first + index == center
+                surface.text(x, word_y, item, size if focused else context_size,
+                             'accent' if focused else 'muted', family=family)
+                x += ((measure if focused else context_font).measure(item) + context_font.measure(' ')) / surface.scale
             return
-
-        # RSVP works best with one focal word. Add immediate context only when
-        # it can sit beside the focal word without crowding or clipping.
-        display = [(0, focus_word, focus_font, row_width / 2)]
-        if not theme.get("single_word") and 0 < center < len(self.reader.words) - 1:
-            left_word = self.reader.words[center - 1]
-            right_word = self.reader.words[center + 1]
-            context_measure = tkfont.Font(font=context_font)
-            left_width = context_measure.measure(left_word)
-            right_width = context_measure.measure(right_word)
-            left_x = row_width / 2 - focus_width / 2 - gap - left_width / 2
-            right_x = row_width / 2 + focus_width / 2 + gap + right_width / 2
-            if left_x - left_width / 2 >= margin and right_x + right_width / 2 <= row_width - margin:
-                display = [
-                    (-1, left_word, context_font, left_x),
-                    (0, focus_word, focus_font, row_width / 2),
-                    (1, right_word, context_font, right_x),
-                ]
-        focus_label = None
-        for offset, word, font, x in display:
-            if offset == 0 and theme.get("orp"):
-                marker_index = self.orp_index(word)
-                before, marker, after = word[:marker_index], word[marker_index], word[marker_index + 1:]
-                font_measure = tkfont.Font(font=font)
-                marker_width = font_measure.measure(marker)
-                tk.Label(row, text=before, font=font).place(
-                    x=x - marker_width / 2, rely=0.5, anchor="e"
-                )
-                label = tk.Label(row, text=marker, font=font)
-                label.place(x=x, rely=0.5, anchor="center")
-                tk.Label(row, text=after, font=font).place(
-                    x=x + marker_width / 2, rely=0.5, anchor="w"
-                )
-            else:
-                label = tk.Label(row, text=word, font=font)
-                label.place(x=x, rely=0.5, anchor="center")
-            if offset == 0:
-                label.config(fg=theme["accent"])
-                focus_label = label
-        state = "Reading" if self.reader.running else "Paused"
-        self.status.config(
-            text=f"{state}  •  {self.reader.wpm} WPM ({self.remaining_time_text()})  •  {self.progress_text()}"
-        )
-        self.apply_theme()
-        focus_label.config(fg=theme["accent"])
+        if not theme.get('single_word') and 0 < center < len(self.reader.words) - 1:
+            left, right = self.reader.words[center - 1:center + 2:2]
+            left_width = context_font.measure(left) / surface.scale
+            right_width = context_font.measure(right) / surface.scale
+            left_x, right_x = 214 - width / 2 - 18, 214 + width / 2 + 18
+            if left_x - left_width >= 16 and right_x + right_width <= 412:
+                surface.text(left_x, word_y, left, context_size, 'muted', anchor='e', family=family)
+                surface.text(right_x, word_y, right, context_size, 'muted', family=family)
+        if theme.get('orp'):
+            half = measure.measure(word[pivot]) / surface.scale / 2
+            surface.text(214 - half, word_y, word[:pivot], size, anchor='e', family=family)
+            surface.text(214, word_y, word[pivot], size, 'accent', anchor='center', family=family)
+            surface.text(214 + half, word_y, word[pivot + 1:], size, family=family)
+        else:
+            surface.text(214, word_y, word, size, anchor='center', family=family)
 
     def progress_text(self):
         total = len(self.reader.words)
@@ -969,6 +1167,8 @@ class TempoApp:
             self.resume_reading()
 
     def resume_reading(self):
+        self.book_started = True
+        self.book_finished = False
         self.reader.running = True
         self.read_tick()
 
@@ -996,11 +1196,55 @@ class TempoApp:
         # seconds — that's the real, pacing-aware time to credit as "read".
         self.pending_words_read += 1
         self.pending_seconds_read += self.last_scheduled_delay
+        self.book_started = True
+        self.book_finished = False
+        if self.reader.position == len(self.reader.words) - 1:
+            self.finish_book()
+            return
         self.reader.move(1)
         if self.settings.get("chapter_auto_pause", True) and self.reader.position in self.chapter_titles_by_position:
             self.pause_for_chapter()
             return
         self.read_tick()
+
+    def finish_book(self):
+        if self.screen == "finished":
+            return
+        self.reader.running = False
+        self.book_started = True
+        self.book_finished = True
+        self.scrolling_preview = False
+        if self.pending_center_tap:
+            self.root.after_cancel(self.pending_center_tap)
+            self.pending_center_tap = None
+        self.cancel_sleep_timer()
+        self.stop_reading()
+        self.screen = "finished"
+        self.render_book_finished()
+
+    def render_book_finished(self):
+        self.clear_content()
+        self.set_chrome_visible(title=False, status=False)
+        self.apply_theme()
+        def draw(surface):
+            surface.text(214, 43, 'Book finished', 24, anchor='center')
+            surface.text(214, 72, self.book_title or '', 12, 'muted',
+                         anchor='center', width=396)
+            surface.panel(104, 96, 220, 30, 'ink', radius=5, tag='back-to-library')
+            surface.text(214, 111, 'Back to library', 13, 'paper',
+                         anchor='center', tag='back-to-library')
+            surface.bind_action('back-to-library', self.back_to_library)
+        self.page_surface = Surface(self.content, self.active_theme(), draw, text_scale=self.menu_font_scale())
+
+    def back_to_library(self):
+        self.screen = "menu"
+        folder = self.book_path.parent if self.book_path else ROOT / "books"
+        if not folder.is_dir():
+            folder = ROOT / "books"
+        self.open_menu_folder(folder)
+        self.menu_index = next((index for index, (_name, path) in enumerate(self.menu_items)
+                                if path == self.book_path), 0)
+        self.render_menu()
 
     def pause_for_chapter(self):
         self.reader.running = False
@@ -1032,6 +1276,8 @@ class TempoApp:
                 self.reader.position,
                 self.reader.wpm,
                 THEMES[self.theme_index]["name"],
+                started=self.book_started or self.reader.position > 0,
+                finished=self.book_finished,
             )
         if self.reader:
             self.reader.running = False
@@ -1060,49 +1306,29 @@ class TempoApp:
 
     def render_card(self):
         self.clear_content()
-        if not self.cards:
-            tk.Label(self.content, text="Deck complete!", font=("Helvetica", 22, "bold")).pack(expand=True)
-            self.status.config(text="Hold Center: menu")
-            self.apply_theme()
-            return
-        card = self.cards[self.card_index]
-        text = card["back"] if self.card_flipped else card["front"]
-        side = "Answer" if self.card_flipped else "Question"
-        side_font = ("Helvetica", 10)
-        tk.Label(self.content, text=side, font=side_font).pack(pady=(3, 0))
-        self.root.update_idletasks()
-        max_width = max(120, self.content.winfo_width() - 20)
-        heading_height = tkfont.Font(font=side_font).metrics("linespace") + 6
-        max_height = max(1, self.content.winfo_height() - heading_height - 4)
-        font, wrapped_text = self.flashcard_text_layout(text, max_width, max_height)
-        tk.Label(
-            self.content,
-            text=wrapped_text,
-            justify="center",
-            font=font,
-        ).pack(expand=True, fill="both", padx=10, pady=(0, 2))
-        self.status.config(
-            text=f"{len(self.cards)} left  •  L: keep  C: flip  R: know"
-        )
+        self.set_chrome_visible(title=False, status=False)
         self.apply_theme()
-
-    def flashcard_text_layout(self, text, max_width, max_height):
-        """Pick the largest readable card font whose wrapped text fits the display."""
-        family = self.settings.get("font_family", "Courier")
-        # Start large for short cards and keep reducing until *both* the
-        # wrapped line count and every long word fit inside the card area.
-        # There is intentionally no artificial 10-point floor: a longer card
-        # must remain visible rather than being clipped off the tiny display.
-        for size in range(30, 0, -1):
-            font = tkfont.Font(family=family, size=size, weight="bold")
-            lines = self.wrap_flashcard_text(text, font, max_width)
-            if len(lines) * font.metrics("linespace") <= max_height:
-                return (family, size, "bold"), "\n".join(lines)
-        # One point is the smallest Tk font. Reaching it means the card is
-        # exceptionally long, but returning the fully wrapped text still
-        # avoids horizontal clipping.
-        font = tkfont.Font(family=family, size=1, weight="bold")
-        return (family, 1, "bold"), "\n".join(self.wrap_flashcard_text(text, font, max_width))
+        def draw(surface):
+            surface.header('Flashcards', f'{len(self.cards)} LEFT')
+            surface.panel(12, 34, 404, 85, radius=6)
+            if not self.cards:
+                surface.text(214, 69, 'Deck complete!', 22, anchor='center')
+                return
+            card = self.cards[self.card_index]
+            text = card['back'] if self.card_flipped else card['front']
+            surface.text(25, 47, 'ANSWER' if self.card_flipped else 'QUESTION', 8, 'muted')
+            family = UI_FONT
+            size = 22
+            while size > 1:
+                font = surface.font(size, family)
+                lines = self.wrap_flashcard_text(text, font, 370 * surface.scale)
+                if len(lines) * font.metrics('linespace') <= 54 * surface.scale:
+                    break
+                size -= 1
+            font = surface.font(size, family)
+            lines = self.wrap_flashcard_text(text, font, 370 * surface.scale)
+            surface.text(214, 84, '\n'.join(lines), size, anchor='center', family=family)
+        self.page_surface = Surface(self.content, self.active_theme(), draw, text_scale=self.menu_font_scale())
 
     @staticmethod
     def wrap_flashcard_text(text, font, max_width):
@@ -1151,12 +1377,17 @@ class TempoApp:
                 total_cards=self.card_total_cards,
             )
 
+    def active_theme(self):
+        """Resolve appearance without changing the saved reading preference."""
+        return THEMES[self.theme_index] if self.screen == "read" else INTERFACE_THEME
+
     def apply_theme(self):
-        theme = THEMES[self.theme_index]
+        theme = self.active_theme()
         self.root.configure(bg=theme["bg"])
         self.content.configure(bg=theme["bg"])
         for widget in (self.title_label, self.status):
             widget.configure(bg=theme["bg"], fg=theme["fg"])
+        self.status.configure(fg=blend(theme["fg"], theme["bg"], .65))
         for child in self.content.winfo_children():
             self._theme_children(child, theme)
         for button in self.buttons.values():

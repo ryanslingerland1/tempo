@@ -34,6 +34,9 @@ class RawREPL:
         time.sleep(.2)
         self.connection.write(b'\r\x01')
         self.until(b'raw REPL; CTRL-B to exit\r\n>')
+        # Empty Ctrl-D soft-resets in raw mode, freeing the prior app's heap.
+        self.connection.write(b'\x04')
+        self.until(b'raw REPL; CTRL-B to exit\r\n>')
 
     def execute(self, code):
         data = code.encode()
@@ -50,11 +53,13 @@ class RawREPL:
         return output.decode().strip()
 
     def read_file(self, name):
-        code = "import os, binascii\nprint(binascii.b2a_base64(open(%r,'rb').read()).decode().strip() if %r in os.listdir() else 'MISSING')" % (name, name)
+        code = ("import binascii\ntry:\n f=open(%r,'rb')\n while True:\n  chunk=f.read(512)\n  if not chunk: break\n  print(binascii.b2a_base64(chunk).decode().strip())\n f.close()\nexcept OSError:\n print('MISSING')" % name)
         result = self.execute(code)
-        return None if result == 'MISSING' else base64.b64decode(result)
+        return None if result == 'MISSING' else b''.join(base64.b64decode(line) for line in result.splitlines())
 
     def write_file(self, name, data):
+        if self.read_file(name) == data:
+            return
         self.execute("f=open(%r,'wb'); f.close()" % name)
         for start in range(0, len(data), 384):
             encoded = base64.b64encode(data[start:start + 384]).decode()
@@ -81,19 +86,34 @@ def main():
     try:
         repl.enter()
         print('Board:', repl.execute('import os; print(os.uname())'))
-        for name in ('main.py', 'lcd.py'):
+        repl.execute('import gc; gc.collect()')
+        fonts = sorted((ROOT / 'device' / 'fonts').glob('*.bin'))
+        if len(fonts) != 29:
+            raise RuntimeError('Build the LCD fonts first: python3 build_fonts.py')
+        files = ['fonts/' + p.name for p in fonts] + ['config.py', 'lcd.py', 'main.py']
+        repl.execute("import os\nif 'fonts' not in os.listdir(): os.mkdir('fonts')")
+        for name in files:
             old = repl.read_file(name)
+            output = backup / name
+            output.parent.mkdir(parents=True, exist_ok=True)
             if old is not None:
-                (backup / name).write_bytes(old)
+                output.write_bytes(old)
             (backup / (name + '.status')).write_text('present' if old is not None else 'absent')
-        print('Original board files backed up to', backup)
-        # Stage and verify both files before changing either active filename.
-        for name in ('lcd.py', 'main.py'):
+        print('Original board files backed up to', backup, flush=True)
+        changed = []
+        for index, name in enumerate(files):
             data = (ROOT / 'device' / name).read_bytes()
+            if repl.read_file(name) == data:
+                print('Unchanged %d/%d: %s' % (index+1, len(files), name), flush=True)
+                continue
+            changed.append(name)
             repl.write_file(name + '.tempo_new', data)
-            # Compile on the board before committing the staged files.
-            repl.execute("compile(open(%r).read(), %r, 'exec')" % (name + '.tempo_new', name))
-        for name in ('lcd.py', 'main.py'):
+            if name.endswith('.py'):
+                repl.execute("compile(open(%r).read(), %r, 'exec')" % (name + '.tempo_new', name))
+            print('Verified %d/%d: %s' % (index+1, len(files), name), flush=True)
+            repl.execute('import gc; gc.collect()')
+        # Commit the entry point last, after every resource is staged/verified.
+        for name in changed:
             repl.execute("import os\nos.rename(%r, %r)" % (name + '.tempo_new', name))
         print('Firmware uploaded, compiled on Pico and verified byte-for-byte.')
         connection.write(b'\x02')
