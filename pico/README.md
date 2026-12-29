@@ -26,8 +26,9 @@ rows with filled selections, and muted footers. Stats and flashcards use the sam
 colors, Helvetica typography and rounded panels as Home. Long row labels are
 shortened to fit, and selected rows stay visible while navigating.
 
-Pages scale with the window from the native 428×142 layout. Reading themes still
-apply throughout the app. **Reading font** changes only the reader text;
+Pages scale with the window from the native 428×142 layout. Home, libraries,
+chapters, settings, stats, deck actions and flashcards use a fixed cream interface
+theme, independent of the reader. **Reading font** changes only the reader text;
 navigation and flashcards keep the common interface font. The reader retains its
 ORP highlighting, context preview and status footer.
 
@@ -101,6 +102,13 @@ To reset a deck, highlight it in the Flashcards list and double-tap Center. Sele
 ```
 
 ## Reading themes
+
+Reading themes affect only the reading screen, including its header, footer,
+context words and ORP highlight. Double-tapping Center while paused changes the
+reading theme as before, and the choice is saved with the book. Returning to a
+menu or flashcards restores the cream interface without changing that reading
+preference. **Default reading theme** in Settings controls the initial theme for
+books without a saved theme. Interface appearance settings can be added later.
 
 The default themes can display the focused word with nearby context when it fits. The **Focus** theme always shows one word. The **ORP** and **ORP Night** themes show one word and color its estimated Optimal Recognition Point character.
 

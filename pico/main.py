@@ -61,6 +61,10 @@ THEMES = (
     {"name": "ORP Night", "bg": "#000000", "fg": "#ffffff", "accent": "#ff4b4b", "single_word": True, "orp": True},
 )
 
+# The interface has its own fixed palette. Reader theme changes must never
+# recolor Home, libraries, settings, stats, chapter lists or flashcards.
+INTERFACE_THEME = {"name": "Cream", "bg": "#f7f4ed", "fg": "#202020", "accent": "#c02a2a"}
+
 SETTING_SPECS = (
     {
         "key": "chapter_auto_pause",
@@ -76,7 +80,7 @@ SETTING_SPECS = (
     },
     {
         "key": "default_theme",
-        "label": "Default theme",
+        "label": "Default reading theme",
         "options": tuple(theme["name"] for theme in THEMES),
         "format": lambda value: value,
     },
@@ -418,7 +422,7 @@ class TempoApp:
     def render_home_menu(self):
         self.apply_theme()
         canvas = tk.Canvas(self.content, highlightthickness=0, bd=0,
-                           bg=THEMES[self.theme_index]["bg"])
+                           bg=self.active_theme()["bg"])
         canvas.pack(fill="both", expand=True)
         self.home_canvas = canvas
         canvas.bind("<Configure>", lambda _event: self.draw_home_menu(canvas))
@@ -432,7 +436,7 @@ class TempoApp:
             return  # Configure will redraw once the canvas has its real size.
         scale = min(width / 428, height / 142)
         ox, oy = (width - 428 * scale) / 2, (height - 142 * scale) / 2
-        theme = THEMES[self.theme_index]
+        theme = self.active_theme()
         paper, ink = theme["bg"], theme["fg"]
         soft = self.blend_color(ink, paper, 0.07)
         muted = self.blend_color(ink, paper, 0.65)
@@ -537,7 +541,7 @@ class TempoApp:
             if not count:
                 surface.text(24, 75, 'Nothing here yet.', 14, 'muted')
             surface.footer(footer)
-        self.page_surface = Surface(self.content, THEMES[self.theme_index], draw)
+        self.page_surface = Surface(self.content, self.active_theme(), draw)
 
     def activate_list_row(self, index, index_attr, on_select):
         if self.pending_center_tap:
@@ -785,7 +789,7 @@ class TempoApp:
                 surface.text(x + 12, 69, value, size)
                 surface.text(x + 12, 99, label, 8, 'muted')
             surface.footer('S: back')
-        self.page_surface = Surface(self.content, THEMES[self.theme_index], draw)
+        self.page_surface = Surface(self.content, self.active_theme(), draw)
 
     def open_menu_folder(self, path, keep_index=False):
         self.menu_path = path
@@ -883,12 +887,12 @@ class TempoApp:
         else:
             state = 'Reading' if self.reader.running else 'Paused'
             self.status.config(text=f'{state} · {self.reader.wpm} WPM · {self.remaining_time_text()} · {self.progress_text()}')
-        self.page_surface = Surface(self.content, THEMES[self.theme_index], self.draw_reading_surface, height=126)
+        self.page_surface = Surface(self.content, self.active_theme(), self.draw_reading_surface, height=126)
         self.root.update_idletasks()
 
     def draw_reading_surface(self, surface):
         surface.header('tempo', self.book_title or '')
-        theme = THEMES[self.theme_index]
+        theme = self.active_theme()
         family = self.settings.get('font_family', UI_FONT)
         center = self.reader.position
         word = self.reader.words[center]
@@ -1131,7 +1135,7 @@ class TempoApp:
             lines = self.wrap_flashcard_text(text, font, 370 * surface.scale)
             surface.text(214, 84, '\n'.join(lines), size, anchor='center', family=family)
             surface.footer('A: keep · S: flip · D: know · Hold S: menu')
-        self.page_surface = Surface(self.content, THEMES[self.theme_index], draw)
+        self.page_surface = Surface(self.content, self.active_theme(), draw)
 
     @staticmethod
     def wrap_flashcard_text(text, font, max_width):
@@ -1180,8 +1184,12 @@ class TempoApp:
                 total_cards=self.card_total_cards,
             )
 
+    def active_theme(self):
+        """Resolve appearance without changing the saved reading preference."""
+        return THEMES[self.theme_index] if self.screen == "read" else INTERFACE_THEME
+
     def apply_theme(self):
-        theme = THEMES[self.theme_index]
+        theme = self.active_theme()
         self.root.configure(bg=theme["bg"])
         self.content.configure(bg=theme["bg"])
         for widget in (self.title_label, self.status):

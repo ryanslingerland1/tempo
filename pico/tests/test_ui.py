@@ -148,6 +148,52 @@ class InterfaceTests(unittest.TestCase):
         self.ui.select_deck_reset_confirmation()
         self.assertEqual(len(bm.load_flashcard_session(self.deck, [])[0]), 1)
 
+    def test_reading_theme_does_not_recolor_interface(self):
+        self.ui.start_book(self.book)
+        # Double-center still changes the reader from Classic to Night.
+        self.ui.paused_center_tap()
+        self.ui.paused_center_tap()
+        self.check_page()
+        self.assertEqual(self.ui.theme_index, 1)
+        night = app.THEMES[1]['bg']
+        self.assertEqual(self.root.cget('bg'), night)
+        self.assertEqual(self.ui.page_surface.cget('bg'), night)
+        self.assertEqual(self.ui.status.cget('bg'), night)
+        self.ui.return_to_menu()
+        self.check_page()
+        cream = app.INTERFACE_THEME['bg']
+        self.assertEqual(self.root.cget('bg'), cream)
+        self.assertEqual(self.ui.home_canvas.cget('bg'), cream)
+        self.assertEqual(bm.load_progress(self.book.name)[2], 'Night')
+        pages = (
+            lambda: self.ui.open_menu_folder(self.base/'books'),
+            lambda: self.ui.open_menu_folder(self.base/'flashcards'),
+            lambda: self.ui.show_chapters(self.book),
+            self.ui.show_settings,
+            self.ui.show_stats,
+            lambda: self.ui.show_deck_actions(self.deck),
+            lambda: self.ui.start_cards(self.deck),
+        )
+        for render in pages:
+            render()
+            canvas = self.check_page()
+            self.assertEqual(self.root.cget('bg'), cream)
+            self.assertEqual(canvas.cget('bg'), cream)
+            self.assertEqual(canvas.colors['ink'], app.INTERFACE_THEME['fg'])
+            self.assertEqual(canvas.colors['accent'], app.INTERFACE_THEME['accent'])
+            self.assertEqual(self.ui.theme_index, 1)
+        self.ui.show_deck_actions(self.deck)
+        self.ui.deck_action_index = 1
+        self.ui.select_deck_action()
+        self.assertEqual(self.check_page().cget('bg'), cream)
+        # Reopening the book restores its saved Night theme, including chrome.
+        self.ui.start_book(self.book)
+        self.check_page()
+        self.assertEqual(self.ui.theme_index, 1)
+        self.assertEqual(self.root.cget('bg'), night)
+        self.assertEqual(self.ui.page_surface.cget('bg'), night)
+        self.assertEqual(self.ui.status.cget('bg'), night)
+
     def test_long_reader_words_fit_and_orp_is_highlighted(self):
         self.ui.start_book(self.book)
         self.ui.reader.words = ['pneumonoultramicroscopicsilicovolcanoconiosis']
