@@ -563,7 +563,11 @@ class TempoApp:
                 color = 'paper' if active else 'ink'
                 detail_color = 'paper' if active else 'muted'
                 label_width = 298 if 'progress' in row else 245 if row.get('detail') else 365
-                surface.text(24, y + 11, row['label'], 12, color, width=label_width, tag=tag)
+                if row.get('scroll_name'):
+                    surface.scrolling_text(24, y + 11, row['label'], label_width, active, tag,
+                        lambda i=index: self.activate_list_row(i, index_attr, on_select))
+                else:
+                    surface.text(24, y + 11, row['label'], 12, color, width=label_width, tag=tag)
                 if 'progress' in row:
                     surface.progress(339, y + 10, 52, row['progress'], color,
                                      blend(surface.color(color), surface.color('ink' if active else 'paper'), .2), tag=tag)
@@ -609,6 +613,7 @@ class TempoApp:
                 row['detail'] = 'Folder'
             elif is_books and isinstance(path, Path):
                 row['progress'] = self.book_progress_fraction(path)
+                row['scroll_name'] = True
             rows.append(row)
         self.render_list_page(title, rows, self.menu_index, 'menu_index', self.select_menu)
 
@@ -890,7 +895,8 @@ class TempoApp:
         else:  # "title"
             books.sort(key=lambda book: book[1].lower())
 
-        return [(title, entry_path) for entry_path, title, _author, _last_read in books]
+        return [(f"{title} - {author}" if author else title, entry_path)
+                for entry_path, title, author, _last_read in books]
 
     def cycle_book_sort(self):
         modes = list(BOOK_SORT_LABELS)

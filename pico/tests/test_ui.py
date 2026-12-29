@@ -158,6 +158,58 @@ class InterfaceTests(unittest.TestCase):
             self.ui.hold('center')
             self.assertEqual(self.ui.screen, 'menu')
 
+    def test_book_authors_and_scrolling_name_lifecycle(self):
+        other = self.base / 'books' / 'no_author.txt'
+        other.write_text('A short book without metadata.')
+        entries = dict((path, name) for name, path in self.ui.sorted_book_entries([self.book, other]))
+        self.assertTrue(entries[self.book].endswith(' - Test'))
+        self.assertEqual(entries[other], 'No Author')
+        self.ui.open_menu_folder(self.base / 'books')
+        canvas = self.check_page()
+        label = next(item for item in canvas.scrolling_labels if item.full_text == entries[self.book])
+        self.assertTrue(label.short_text.endswith('…'))
+        self.assertFalse(label.started)
+        self.assertIsNone(label.job)
+        label.set_hovered(True)
+        self.assertIsNotNone(label.job)
+        self.assertFalse(label.started)  # Hover schedules the dwell; no immediate scroll.
+        label._cancel()
+        label._begin()
+        self.assertEqual(label.itemcget(label.label, 'text'), entries[self.book])
+        label._cancel()
+        label._advance()
+        self.assertGreater(label.offset, 0)
+        label._cancel()
+        label.offset = label.total_width - label.viewport_width - 1
+        label._advance()
+        self.assertEqual(label.offset, label.total_width - label.viewport_width)
+        self.assertEqual(label.direction, -1)
+        label.set_hovered(False)
+        self.assertEqual(label.offset, 0)
+        self.assertIsNone(label.job)
+        self.assertEqual(label.itemcget(label.label, 'text'), label.short_text)
+        # Selecting the same row starts a dwell without needing a mouse.
+        self.ui.menu_index = next(i for i, (_, path) in enumerate(self.ui.menu_items) if path == self.book)
+        self.ui.render_menu()
+        canvas = self.check_page()
+        selected = next(item for item in canvas.scrolling_labels if item.full_text == entries[self.book])
+        self.assertTrue(selected.selected)
+        self.assertIsNotNone(selected.job)
+        selected.set_hovered(False)
+        self.assertIsNotNone(selected.job)
+        timer = selected.job
+        self.root.geometry('856x284')
+        self.root.update()
+        self.assertTrue(selected.disposed)
+        self.assertIsNone(selected.job)
+        with self.assertRaises(tk.TclError):
+            self.root.tk.call('after', 'info', timer)
+        # Leaving the page destroys scrolling widgets and cancels their jobs.
+        labels = list(canvas.scrolling_labels)
+        self.ui.show_settings()
+        self.check_page()
+        self.assertTrue(all(item.disposed and item.job is None for item in labels))
+
     def test_controls_and_save_behavior(self):
         self.ui.open_menu_folder(self.base/'books')
         self.ui.menu_index = 1

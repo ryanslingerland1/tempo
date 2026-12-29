@@ -6,6 +6,90 @@ from math import cos, sin, pi
 UI_FONT = 'Helvetica'
 
 
+class ScrollingLabel(tk.Canvas):
+    """Clip long book names to their row and reveal them after a short dwell."""
+    DWELL_MS = 1000
+    FRAME_MS = 35
+    END_PAUSE_MS = 1200
+
+    def __init__(self, parent, value, width, height, font, foreground, background,
+                 selected=False, scale=1, on_click=None):
+        super().__init__(parent, width=width, height=height, highlightthickness=0,
+                         bd=0, bg=background, takefocus=False, xscrollincrement=1)
+        self.full_text = ' '.join(str(value).split())
+        measure = tkfont.Font(self, font=font)
+        self.total_width = measure.measure(self.full_text) + 4
+        self.viewport_width = width
+        self.offset = 0
+        self.direction = 1
+        self.step = 40 * scale * self.FRAME_MS / 1000
+        self.selected = selected
+        self.hovered = False
+        self.job = None
+        self.started = False
+        self.disposed = False
+        short = self.full_text
+        while short and measure.measure(short + '…') > width - 4:
+            short = short[:-1]
+        self.short_text = short.rstrip() + '…'
+        self.label = self.create_text(2, height / 2, text=self.short_text,
+                                      anchor='w', font=font, fill=foreground)
+        self.configure(scrollregion=(0, 0, max(width, self.total_width), height))
+        self.bind('<Enter>', lambda _event: self.set_hovered(True))
+        self.bind('<Leave>', lambda _event: self.set_hovered(False))
+        if on_click:
+            self.bind('<Button-1>', lambda _event: on_click())
+        self._reconcile()
+
+    def _cancel(self):
+        if self.job is not None:
+            self.after_cancel(self.job)
+            self.job = None
+
+    def set_hovered(self, hovered):
+        self.hovered = hovered
+        self._reconcile()
+
+    def _reconcile(self):
+        if self.disposed:
+            return
+        if self.selected or self.hovered:
+            if self.job is None and not self.started:
+                self.job = self.after(self.DWELL_MS, self._begin)
+        else:
+            self._cancel()
+            self.started = False
+            self.offset = 0
+            self.direction = 1
+            self.itemconfigure(self.label, text=self.short_text)
+            self.xview_moveto(0)
+
+    def _begin(self):
+        self.job = None
+        if self.disposed or not (self.selected or self.hovered):
+            return
+        self.started = True
+        self.itemconfigure(self.label, text=self.full_text)
+        self.job = self.after(self.FRAME_MS, self._advance)
+
+    def _advance(self):
+        self.job = None
+        if self.disposed or not (self.selected or self.hovered):
+            return
+        end = max(0, self.total_width - self.viewport_width)
+        self.offset = max(0, min(end, self.offset + self.direction * self.step))
+        self.xview_moveto(self.offset / self.total_width)
+        at_end = self.offset >= end if self.direction > 0 else self.offset <= 0
+        if at_end:
+            self.direction *= -1
+        self.job = self.after(self.END_PAUSE_MS if at_end else self.FRAME_MS, self._advance)
+
+    def destroy(self):
+        self.disposed = True
+        self._cancel()
+        super().destroy()
+
+
 def rounded_rectangle(canvas, x, y, width, height, color, radius=5, tag=()):
     """Use explicit corner arcs so Tk's closed spline cannot kink at its seam."""
     radius = max(0, min(radius, width / 2, height / 2))
@@ -38,6 +122,7 @@ class Surface(tk.Canvas):
         self.draw = draw
         self.scale = 1
         self.ox = self.oy = 0
+        self.scrolling_labels = []
         self.pack(fill='both', expand=True)
         self.bind('<Configure>', self.redraw)
 
@@ -48,6 +133,9 @@ class Surface(tk.Canvas):
         self.scale = min(width / 428, height / self.design_height)
         self.ox = (width - 428 * self.scale) / 2
         self.oy = (height - self.design_height * self.scale) / 2
+        for label in self.scrolling_labels:
+            label.destroy()
+        self.scrolling_labels.clear()
         self.delete('all')
         self.draw(self)
 
@@ -78,6 +166,20 @@ class Surface(tk.Canvas):
         return rounded_rectangle(self, self.ox + x * self.scale, self.oy + y * self.scale,
                                  width * self.scale, height * self.scale,
                                  self.color(color), radius * self.scale, tag)
+
+    def scrolling_text(self, x, y, value, width, selected=False, tag=(), on_click=None):
+        value = ' '.join(str(value).split())
+        foreground, background = ('paper', 'ink') if selected else ('ink', 'paper')
+        if self.font(12).measure(value) <= (width - 4) * self.scale:
+            self.text(x, y, value, 12, foreground, tag=tag)
+            return
+        label = ScrollingLabel(self, value, round(width * self.scale),
+            round(20 * self.scale), (UI_FONT, -max(1, round(12 * self.scale))),
+            self.color(foreground), self.color(background), selected, self.scale, on_click)
+        self.scrolling_labels.append(label)
+        self.create_window(self.ox + x * self.scale, self.oy + y * self.scale,
+                           window=label, anchor='w', width=round(width * self.scale),
+                           height=round(20 * self.scale), tags=tag)
 
     def header(self, title, detail=''):
         self.text(16, 20, title, 15, weight='bold', width=205)

@@ -19,6 +19,14 @@ Center on Continue opens that book's chapter list, like a book in the library.
 This is the Mac prototype in `pico/`. Changes here are only ported to
 `pico_hardware/` and uploaded to the device when explicitly requested.
 
+## Library names
+
+Book rows show `Book title - Author` when an author is present in the converted
+book metadata. Entries without author metadata show only the title. Long names
+remain clipped to their label area, then scroll after one second of hovering or
+remaining selected. Scrolling pauses at each end and resets when the row loses
+hover/selection. Sorting still uses the original title or author metadata.
+
 ## Help
 
 Open **Help** from the home menu for the Pico's three-button controls for menus,
