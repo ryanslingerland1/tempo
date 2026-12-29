@@ -27,7 +27,7 @@ from bookmanager import (
     save_stats,
 )
 from reader import RSVPReader
-from ui import Surface, UI_FONT, blend
+from ui import Surface, UI_FONT, blend, rounded_rectangle
 
 
 ROOT = Path(__file__).parent
@@ -36,6 +36,7 @@ TOP_LEVEL_MENU_ITEMS = (
     ("Flashcards", ROOT / "flashcards"),
     ("Stats", None),
     ("Settings", None),
+    ("Help", None),
 )
 # Sentinel used as the "path" of the sort-order row in a book listing — not
 # a real Path, so every place that unpacks (name, path) from menu_items must
@@ -102,6 +103,31 @@ SETTING_SPECS = (
         "options": ("words", "percent"),
         "format": lambda value: "Words" if value == "words" else "Percent",
     },
+)
+
+
+HELP_PAGES = (
+    ("Menu", (
+        ("Left / Right", "Move Selection"),
+        ("Center", "Open or Select"),
+        ("Double Center", "Book chapters / deck actions"),
+        ("Hold Center", "Quit from a menu"),
+    )),
+    ("Reading", (
+        ("Center", "Pause / Continue"),
+    )),
+    ("Paused", (
+        ("Left / Right", "Increase / decrease wpm"),
+        ("Center", "Continue"),
+        ("Double Center", "Change reading theme"),
+        ("Hold Center", "Back to menu"),
+    )),
+    ("Flashcards", (
+        ("Left", "Mark card as known"),
+        ("Right", "Keep card in pile"),
+        ("Center", "Flip card / show answer"),
+        ("Hold Center", "back to menu"),
+    )),
 )
 
 
@@ -269,6 +295,12 @@ class TempoApp:
                 self.menu_center_tap()
             else:
                 self.select_menu()
+        elif self.screen == "help":
+            if button in ("left", "right"):
+                self.help_index = (self.help_index + (-1 if button == "left" else 1)) % len(HELP_PAGES)
+                self.render_help()
+            else:
+                self.leave_help()
         elif self.screen == "chapters":
             if button == "left":
                 self.move_chapters(-1)
@@ -318,9 +350,9 @@ class TempoApp:
                 self.render_reading()
         elif self.screen == "cards":
             if button == "left":
-                self.next_card(known=False)
-            elif button == "right":
                 self.next_card(known=True)
+            elif button == "right":
+                self.next_card(known=False)
             else:
                 self.card_flipped = not self.card_flipped
                 self.render_card()
@@ -331,6 +363,9 @@ class TempoApp:
             self.pending_center_tap = None
         if self.screen == "menu" and button == "center":
             self.root.destroy()
+            return
+        if self.screen == "help" and button == "center":
+            self.leave_help()
             return
         if self.screen == "chapters" and button == "center":
             self.screen = "menu"
@@ -449,14 +484,8 @@ class TempoApp:
                 font=(UI_FONT, -max(1, round(size * scale)), weight), tags=tag)
 
         def panel(x, y, w, h, color, radius=5, tag=()):
-            r = radius
-            points = (x+r,y, x+w-r,y, x+w,y, x+w,y+r,
-                      x+w,y+h-r, x+w,y+h, x+w-r,y+h,
-                      x+r,y+h, x,y+h, x,y+h-r, x,y+r, x,y)
-            scaled = [((ox if i % 2 == 0 else oy) + value * scale)
-                      for i, value in enumerate(points)]
-            canvas.create_polygon(*scaled, smooth=True, splinesteps=12,
-                                  fill=color, outline="", tags=tag)
+            rounded_rectangle(canvas, ox + x * scale, oy + y * scale,
+                              w * scale, h * scale, color, radius * scale, tag)
 
         active = self.menu_index == 0
         hero_bg, hero_fg = (ink, paper) if active else (soft, ink)
@@ -485,14 +514,16 @@ class TempoApp:
             fraction = self.resume_book["fraction"]
             if fraction > 0:
                 panel(22, 120, max(2, 104 * fraction), 2, hero_fg, radius=1, tag="home-0")
+        row_gap = 3
+        row_height = (122 - row_gap * (len(TOP_LEVEL_MENU_ITEMS) - 1)) / len(TOP_LEVEL_MENU_ITEMS)
         for index, (label, _path) in enumerate(TOP_LEVEL_MENU_ITEMS, start=1):
-            y = 11 + (index - 1) * 31
+            y = 10 + (index - 1) * (row_height + row_gap)
             selected = self.menu_index == index
             tag = f"home-{index}"
-            panel(276, y, 144, 28, ink if selected else paper, radius=4, tag=tag)
-            text(288, y + 14, label, 15, paper if selected else ink, tag=tag)
+            panel(276, y, 144, row_height, ink if selected else paper, radius=4, tag=tag)
+            text(288, y + row_height / 2, label, 15, paper if selected else ink, tag=tag)
             if selected:
-                text(408, y + 14, "›", 16, paper, anchor="e", tag=tag)
+                text(408, y + row_height / 2, "›", 16, paper, anchor="e", tag=tag)
         for index in range(len(self.menu_items)):
             canvas.tag_bind(f"home-{index}", "<Button-1>",
                             lambda _event, selected=index: self.activate_home_item(selected))
@@ -504,8 +535,7 @@ class TempoApp:
         self.menu_index = index
         self.select_menu()
 
-    def render_list_page(self, title, rows, selected, index_attr, on_select,
-                         footer="A / D: move · S: select · Hold S: back", summary=None):
+    def render_list_page(self, title, rows, selected, index_attr, on_select, summary=None):
         """One shared list layout for libraries, chapters, settings and actions."""
         self.clear_content()
         self.set_chrome_visible(title=False, status=False)
@@ -539,7 +569,6 @@ class TempoApp:
                 surface.bind_action(tag, lambda i=index: self.activate_list_row(i, index_attr, on_select))
             if not count:
                 surface.text(24, 75, 'Nothing here yet.', 14, 'muted')
-            surface.footer(footer)
         self.page_surface = Surface(self.content, self.active_theme(), draw)
 
     def activate_list_row(self, index, index_attr, on_select):
@@ -575,8 +604,7 @@ class TempoApp:
             elif is_books and isinstance(path, Path):
                 row['progress'] = self.book_progress_fraction(path)
             rows.append(row)
-        self.render_list_page(title, rows, self.menu_index, 'menu_index', self.select_menu,
-                              footer='A / D: move · S: open · Double S: chapters / deck actions')
+        self.render_list_page(title, rows, self.menu_index, 'menu_index', self.select_menu)
 
     def move_menu(self, amount):
         if self.pending_center_tap:
@@ -597,6 +625,8 @@ class TempoApp:
             self.render_menu()
         elif path == SORT_TOGGLE_PATH:
             self.cycle_book_sort()
+        elif name == "Help":
+            self.show_help()
         elif name == "Settings":
             self.show_settings()
         elif name == "Stats":
@@ -732,6 +762,40 @@ class TempoApp:
             self.screen = "deck_actions"
             self.render_deck_actions("Deck actions")
 
+    def show_help(self):
+        self.screen = 'help'
+        self.help_index = 0
+        self.render_help()
+
+    def leave_help(self):
+        self.screen = 'menu'
+        self.render_menu()
+
+    def render_help(self):
+        self.clear_content()
+        self.set_chrome_visible(title=False, status=False)
+        self.apply_theme()
+        rows = HELP_PAGES[self.help_index][1]
+        def draw(surface):
+            gap = 6
+            tab_width = (404 - gap * (len(HELP_PAGES) - 1)) / len(HELP_PAGES)
+            for index, (label, _rows) in enumerate(HELP_PAGES):
+                x = 12 + index * (tab_width + gap)
+                selected = index == self.help_index
+                tag = f'help-tab-{index}'
+                surface.panel(x, 8, tab_width, 22, 'ink' if selected else 'paper',
+                              radius=4, tag=tag)
+                surface.text(x + tab_width / 2, 19, label, 12,
+                             'paper' if selected else 'muted', anchor='center',
+                             width=tab_width - 12, tag=tag)
+                surface.bind_action(tag, lambda i=index: self.activate_list_row(i, 'help_index', self.render_help))
+            for index, (key, action) in enumerate(rows):
+                y = 34 + index * 23
+                surface.panel(12, y, 404, 22, radius=4)
+                surface.text(24, y + 11, key, 12, width=145)
+                surface.text(404, y + 11, action, 11, 'muted', anchor='e', width=228)
+        self.page_surface = Surface(self.content, self.active_theme(), draw)
+
     def show_settings(self):
         self.settings_index = 0
         self.screen = "settings"
@@ -743,8 +807,7 @@ class TempoApp:
             value = self.settings.get(spec['key'], spec['options'][0])
             rows.append({'label': spec['label'], 'detail': spec['format'](value)})
         self.render_list_page('Settings', rows, self.settings_index,
-                              'settings_index', self.select_setting,
-                              footer='A / D: move · S: change · Hold S: back')
+                              'settings_index', self.select_setting)
 
     def move_settings(self, amount):
         self.settings_index = (self.settings_index + amount) % (len(SETTING_SPECS) + 1)
@@ -787,7 +850,6 @@ class TempoApp:
                     size -= 1
                 surface.text(x + 12, 69, value, size)
                 surface.text(x + 12, 99, label, 8, 'muted')
-            surface.footer('S: back')
         self.page_surface = Surface(self.content, self.active_theme(), draw)
 
     def open_menu_folder(self, path, keep_index=False):
@@ -858,7 +920,7 @@ class TempoApp:
         self.render_reading()
         self.status.config(
             text=f"Paused  •  {self.reader.wpm} WPM ({self.remaining_time_text()})"
-            f"  •  {self.progress_text()}  •  Center: start"
+            f"  •  {self.progress_text()}"
         )
         self.schedule_sleep_timer()
 
@@ -890,7 +952,7 @@ class TempoApp:
         self.root.update_idletasks()
 
     def draw_reading_surface(self, surface):
-        surface.header('tempo', self.book_title or '')
+        word_y = surface.design_height / 2
         theme = self.active_theme()
         family = self.settings.get('font_family', UI_FONT)
         center = self.reader.position
@@ -929,7 +991,7 @@ class TempoApp:
             x = (428 - total / surface.scale) / 2
             for index, item in enumerate(preview):
                 focused = first + index == center
-                surface.text(x, 75, item, size if focused else context_size,
+                surface.text(x, word_y, item, size if focused else context_size,
                              'accent' if focused else 'muted', family=family)
                 x += ((measure if focused else context_font).measure(item) + context_font.measure(' ')) / surface.scale
             return
@@ -939,15 +1001,15 @@ class TempoApp:
             right_width = context_font.measure(right) / surface.scale
             left_x, right_x = 214 - width / 2 - 18, 214 + width / 2 + 18
             if left_x - left_width >= 16 and right_x + right_width <= 412:
-                surface.text(left_x, 75, left, context_size, 'muted', anchor='e', family=family)
-                surface.text(right_x, 75, right, context_size, 'muted', family=family)
+                surface.text(left_x, word_y, left, context_size, 'muted', anchor='e', family=family)
+                surface.text(right_x, word_y, right, context_size, 'muted', family=family)
         if theme.get('orp'):
             half = measure.measure(word[pivot]) / surface.scale / 2
-            surface.text(214 - half, 75, word[:pivot], size, anchor='e', family=family)
-            surface.text(214, 75, word[pivot], size, 'accent', anchor='center', family=family)
-            surface.text(214 + half, 75, word[pivot + 1:], size, family=family)
+            surface.text(214 - half, word_y, word[:pivot], size, anchor='e', family=family)
+            surface.text(214, word_y, word[pivot], size, 'accent', anchor='center', family=family)
+            surface.text(214 + half, word_y, word[pivot + 1:], size, family=family)
         else:
-            surface.text(214, 75, word, size, anchor='center', family=family)
+            surface.text(214, word_y, word, size, anchor='center', family=family)
 
     def progress_text(self):
         total = len(self.reader.words)
@@ -1116,8 +1178,6 @@ class TempoApp:
             surface.panel(12, 34, 404, 85, radius=6)
             if not self.cards:
                 surface.text(214, 69, 'Deck complete!', 22, anchor='center')
-                surface.text(214, 98, 'Hold S to return to the menu', 10, 'muted', anchor='center')
-                surface.footer('Hold S: menu')
                 return
             card = self.cards[self.card_index]
             text = card['back'] if self.card_flipped else card['front']
@@ -1133,7 +1193,6 @@ class TempoApp:
             font = surface.font(size, family)
             lines = self.wrap_flashcard_text(text, font, 370 * surface.scale)
             surface.text(214, 84, '\n'.join(lines), size, anchor='center', family=family)
-            surface.footer('A: keep · S: flip · D: know · Hold S: menu')
         self.page_surface = Surface(self.content, self.active_theme(), draw)
 
     @staticmethod

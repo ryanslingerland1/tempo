@@ -29,7 +29,7 @@ class InterfaceTests(unittest.TestCase):
             'total_words_read': 123456789, 'total_seconds_read': 987654321,
             'flashcards_reviewed': 1234567}))
         self.patches = [patch.object(app, 'ROOT', self.base), patch.object(app, 'TOP_LEVEL_MENU_ITEMS', (
-            ('Books', self.base/'books'), ('Flashcards', self.base/'flashcards'), ('Stats', None), ('Settings', None)))]
+            ('Books', self.base/'books'), ('Flashcards', self.base/'flashcards'), ('Stats', None), ('Settings', None), ('Help', None)))]
         for field, name in [('PROGRESS_FILE','progress.json'), ('SETTINGS_FILE','settings.json'),
                             ('STATS_FILE','stats.json'), ('FLASHCARD_SESSIONS_FILE','flashcard_sessions.json')]:
             self.patches.append(patch.object(bm, field, self.base/'data'/name))
@@ -119,6 +119,45 @@ class InterfaceTests(unittest.TestCase):
                 self.check_page()
                 self.ui.scrolling_preview = False
 
+    def test_help_navigation_and_home_fit(self):
+        self.ui.theme_index = 5
+        for geometry in ('428x142', '856x284'):
+            self.root.geometry(geometry)
+            self.ui.show_menu()
+            self.root.update()
+            self.assertEqual(len(self.ui.menu_items), 6)
+            self.ui.menu_index = 5
+            self.ui.render_menu()
+            self.root.update()
+            canvas = self.ui.home_canvas
+            for item in canvas.find_withtag('home-5'):
+                box = canvas.bbox(item)
+                self.assertGreaterEqual(box[1], 0)
+                self.assertLessEqual(box[3], canvas.winfo_height())
+            self.ui.tap('center')
+            self.assertEqual(self.ui.screen, 'help')
+            for index in range(len(app.HELP_PAGES)):
+                self.assertEqual(self.ui.help_index, index)
+                canvas = self.check_page()
+                self.assertEqual(canvas.cget('bg'), app.INTERFACE_THEME['bg'])
+                for tab, (label, _rows) in enumerate(app.HELP_PAGES):
+                    texts = [item for item in canvas.find_withtag(f'help-tab-{tab}')
+                             if canvas.type(item) == 'text']
+                    self.assertEqual(len(texts), 1)
+                    self.assertEqual(canvas.itemcget(texts[0], 'text'), label)
+                    expected = canvas.colors['paper' if tab == index else 'muted']
+                    self.assertEqual(canvas.itemcget(texts[0], 'fill'), expected)
+                self.ui.tap('right')
+            self.assertEqual(self.ui.help_index, 0)
+            self.ui.tap('left')
+            self.assertEqual(self.ui.help_index, len(app.HELP_PAGES)-1)
+            self.ui.tap('center')
+            self.assertEqual(self.ui.screen, 'menu')
+            self.assertEqual(self.ui.menu_index, 5)
+            self.ui.tap('center')
+            self.ui.hold('center')
+            self.assertEqual(self.ui.screen, 'menu')
+
     def test_controls_and_save_behavior(self):
         self.ui.open_menu_folder(self.base/'books')
         self.ui.menu_index = 1
@@ -139,6 +178,9 @@ class InterfaceTests(unittest.TestCase):
         self.ui.tap('center')
         self.assertTrue(self.ui.card_flipped)
         self.ui.tap('right')
+        self.assertEqual(len(self.ui.cards), 2)
+        self.assertEqual(self.ui.card_index, 1)
+        self.ui.tap('left')
         self.assertEqual(len(self.ui.cards), 1)
         self.ui.show_deck_actions(self.deck)
         self.ui.deck_action_index = 1

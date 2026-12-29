@@ -10,19 +10,27 @@ The home menu uses a **Resume first** layout at 428×142, and scales when the
 window is resized. The large left panel shows the most recently read book,
 its saved progress and WPM. Select **Continue** to reopen it paused at the saved
 position. If there is no saved book, the panel opens the book library instead.
-Books, Flashcards, Stats and Settings are always visible on the right.
+Books, Flashcards, Stats, Settings and Help are always visible on the right.
 
-Use Left/A and Right/D to move between the five choices, and Center
+Use Left/A and Right/D to move between the six choices, and Center
 (Space/Enter/S) to select. Home panels also support clicking. Double-tapping
 Center on Continue opens that book's chapter list, like a book in the library.
 
 This is the Mac prototype in `pico/`. Changes here are only ported to
 `pico_hardware/` and uploaded to the device when explicitly requested.
 
+## Help
+
+Open **Help** from the home menu for the Pico's three-button controls for menus,
+running/paused reading and flashcards. Left and Right cycle through the four
+pages. Center or holding Center returns to Home. Help has no keyboard mapping
+page or bottom navigation labels; the Mac's keyboard shortcuts still mirror the
+physical buttons for testing.
+
 ## Interface style
 
 Libraries, chapters, settings and deck actions share compact headers, scrolling
-rows with filled selections, and muted footers. Stats and flashcards use the same
+rows with filled selections, without keyboard-hint footers. Stats and flashcards use the same
 colors, Helvetica typography and rounded panels as Home. Long row labels are
 shortened to fit, and selected rows stay visible while navigating.
 
@@ -72,10 +80,10 @@ While seeking, Tempo temporarily displays a line of nearby words so it is easy t
 
 | Button | Action |
 | --- | --- |
-| Left tap | Keep the current card in the pile |
+| Left tap | Mark the card as known and remove it from the current session |
 | Center tap | Flip the card |
 | Center hold | Return to the menu |
-| Right tap | Mark the card as known and remove it from the current session |
+| Right tap | Keep the current card in the pile |
 
 To reset a deck, highlight it in the Flashcards list and double-tap Center. Select **Reset deck**, then select **Reset deck** again on the confirmation screen. A normal Center tap resumes the deck.
 
@@ -103,7 +111,7 @@ To reset a deck, highlight it in the Flashcards list and double-tap Center. Sele
 
 ## Reading themes
 
-Reading themes affect only the reading screen, including its header, footer,
+Reading themes affect only the reading screen, including its status footer,
 context words and ORP highlight. Double-tapping Center while paused changes the
 reading theme as before, and the choice is saved with the book. Returning to a
 menu or flashcards restores the cream interface without changing that reading

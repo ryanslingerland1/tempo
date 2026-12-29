@@ -1,8 +1,23 @@
 """Shared drawing primitives for Tempo's compact Mac interface."""
 import tkinter as tk
 from tkinter import font as tkfont
+from math import cos, sin, pi
 
 UI_FONT = 'Helvetica'
+
+
+def rounded_rectangle(canvas, x, y, width, height, color, radius=5, tag=()):
+    """Use explicit corner arcs so Tk's closed spline cannot kink at its seam."""
+    radius = max(0, min(radius, width / 2, height / 2))
+    points = []
+    for cx, cy, start in ((x + width - radius, y + radius, -90),
+                          (x + width - radius, y + height - radius, 0),
+                          (x + radius, y + height - radius, 90),
+                          (x + radius, y + radius, 180)):
+        for step in range(9):
+            angle = (start + step * 90 / 8) * pi / 180
+            points.extend((cx + radius * cos(angle), cy + radius * sin(angle)))
+    return canvas.create_polygon(*points, smooth=False, fill=color, outline='', tags=tag)
 
 
 def blend(foreground, background, amount):
@@ -60,14 +75,9 @@ class Surface(tk.Canvas):
             font=(family, -max(1, round(size * self.scale)), weight), tags=tag)
 
     def panel(self, x, y, width, height, color='soft', radius=5, tag=()):
-        r = min(radius, width / 2, height / 2)
-        points = (x+r,y, x+width-r,y, x+width,y, x+width,y+r,
-                  x+width,y+height-r, x+width,y+height, x+width-r,y+height,
-                  x+r,y+height, x,y+height, x,y+height-r, x,y+r, x,y)
-        scaled = [(self.ox if i % 2 == 0 else self.oy) + v * self.scale
-                  for i, v in enumerate(points)]
-        return self.create_polygon(*scaled, smooth=True, splinesteps=12,
-                                   fill=self.color(color), outline='', tags=tag)
+        return rounded_rectangle(self, self.ox + x * self.scale, self.oy + y * self.scale,
+                                 width * self.scale, height * self.scale,
+                                 self.color(color), radius * self.scale, tag)
 
     def header(self, title, detail=''):
         self.text(16, 20, title, 15, weight='bold', width=205)
